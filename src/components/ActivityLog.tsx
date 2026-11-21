@@ -5,6 +5,7 @@ import { formatBytes, getErrorMessage } from '../lib/format'
 import type { ActivityEvent, ActivityPage, ActivityQuery } from '../types/operations'
 
 const actions: Record<ActivityEvent['action'], string> = {
+  create: '创建空项目',
   upload: '上传',
   update: '更新',
   rollback: '回退',

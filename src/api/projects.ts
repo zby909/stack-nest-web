@@ -2,6 +2,16 @@ import type { Project, ProjectListResponse } from '../types/project'
 import { http } from '../lib/http'
 import axios from 'axios'
 
+// createEmptyProject 仅登记名称和网址，部署凭据仍由用户按需创建。
+export async function createEmptyProject(values: {
+  name: string
+  slug?: string
+  description?: string
+}) {
+  const { data } = await http.post<Project>('/api/projects', values)
+  return data
+}
+
 // 获取静态项目列表。
 export async function listProjects(signal?: AbortSignal) {
   const { data } = await http.get<ProjectListResponse>('/api/projects', { signal })

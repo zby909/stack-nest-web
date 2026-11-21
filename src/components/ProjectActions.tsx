@@ -40,7 +40,7 @@ export default function ProjectActions({
         disabled={!canUpload}
         onClick={() => onRelease('update')}
       >
-        {project.draft ? '更新草稿' : '更新'}
+        {project.draft ? '更新草稿' : project.deployments?.length ? '更新' : '上传首版'}
       </Button>
       <Dropdown
         trigger={['click']}

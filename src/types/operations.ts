@@ -36,6 +36,7 @@ export type ActivityEvent = {
   id: string
   createdAt: string
   action:
+    | 'create'
     | 'upload'
     | 'update'
     | 'rollback'

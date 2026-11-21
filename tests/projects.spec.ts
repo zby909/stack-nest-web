@@ -4,6 +4,32 @@ import { test, expect, archivePath } from './fixtures.ts'
 import { date, original } from './data.ts'
 import { openMenu, openUsage, selectOption, assertFits } from './helpers.ts'
 
+// 普通成员可在上传暂停时预留项目，遇到重名可修改后重试，成功后直接管理凭据。
+test('空项目无需上传即可创建并进入部署 Token 设置', async ({ page, api }) => {
+  api.role = 'user'
+  api.uploadAllowed = false
+  await page.goto('/projects')
+  await expect(page.getByRole('button', { name: '＋ 部署静态项目' })).toBeDisabled()
+  await page.getByRole('button', { name: '创建空项目', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '创建空静态项目' })
+  await expect(dialog.locator('input[type=file]')).toHaveCount(0)
+  await dialog.getByLabel('项目名称').fill('AI Starter')
+  await dialog.getByLabel('Slug（可选）').fill(original.slug)
+  await dialog.getByRole('button', { name: '创建项目', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('项目 slug 已存在')
+  await dialog.getByLabel('Slug（可选）').fill('')
+  await dialog.getByRole('button', { name: '创建项目', exact: true }).click()
+  await expect(page).toHaveURL(/\/projects\/ai-starter\/settings$/)
+  await expect(page.getByRole('button', { name: '创建部署 Token' })).toBeEnabled()
+  await expect(page.getByText('待首次上传', { exact: true })).toBeVisible()
+  expect(api.requests.filter((r) => r.path.startsWith('/api/uploads'))).toHaveLength(0)
+  await page.getByRole('link', { name: '← 所有项目' }).click()
+  const row = page.locator('#projects article').filter({ hasText: 'AI Starter' })
+  await expect(row.getByText('待首次上传')).toBeVisible()
+  await expect(row.getByText('暂无文件')).toBeVisible()
+  await expect(row.getByRole('button', { name: '上传首版' })).toBeDisabled()
+})
+
 // 验证按两版合计排序、部分缺失排后以及搜索后刷新统计。
 test('空间统计、占用排序与刷新', async ({ page, api }) => {
   const small = structuredClone(original)

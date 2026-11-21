@@ -83,6 +83,14 @@ test('真实发布链路：登录、上传、预览、发布、更新和回退',
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL(/\/projects$/)
 
+  await page.getByRole('button', { name: '创建空项目', exact: true }).click()
+  const emptyForm = page.getByRole('dialog', { name: '创建空静态项目' })
+  await emptyForm.getByLabel('项目名称').fill('AI starter')
+  await emptyForm.getByRole('button', { name: '创建项目', exact: true }).click()
+  await expect(page).toHaveURL(/\/projects\/ai-starter\/settings$/)
+  await expect(page.getByRole('button', { name: '创建部署 Token' })).toBeEnabled()
+  await page.getByRole('link', { name: '← 所有项目' }).click()
+
   await page.getByRole('button', { name: '＋ 部署静态项目' }).click()
   let dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: '项目名称', exact: true }).fill('Release smoke')

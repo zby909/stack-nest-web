@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Modal, Select, Spin, Upload } from 'antd'
-import { deleteProject, getProject, listProjects } from '../api/projects'
+import { createEmptyProject, deleteProject, getProject, listProjects } from '../api/projects'
 import { getStorage } from '../api/operations'
 import { formatBytes, getErrorMessage } from '../lib/format'
 import { isAdmin } from '../lib/permissions'
@@ -42,7 +42,8 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
   const listRead = useRef<AbortController | null>(null)
   const [detailRevision, setDetailRevision] = useState(0)
   const [submitting, setSubmitting] = useState(false)
-  const [showCreate, setShowCreate] = useState(false)
+  const [createMode, setCreateMode] = useState<'upload' | 'empty' | null>(null)
+  const empty = createMode === 'empty'
   const [createRecovery, setCreateRecovery] = useState<RecoveredUpload | null>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [error, setError] = useState('')
@@ -142,7 +143,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
 
   const restoreCreate = upload.restore
   useEffect(() => {
-    if (!showCreate || !createRecovery) return
+    if (createMode !== 'upload' || !createRecovery) return
     const { record, status } = createRecovery
     form.setFieldsValue({
       name: record.target.name ?? '',
@@ -151,7 +152,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
       notes: record.target.notes ?? '',
     })
     restoreCreate(record, status)
-  }, [createRecovery, form, restoreCreate, showCreate])
+  }, [createRecovery, form, restoreCreate, createMode])
 
   // resumeUpload 打开原任务对应弹窗，更新任务先重新验证项目和当前版本。
   const resumeUpload = async (recovery: RecoveredUpload) => {
@@ -159,7 +160,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
       setCreateRecovery(recovery)
       setSelectedFile(null)
       setCreateError('')
-      setShowCreate(true)
+      setCreateMode('upload')
     } else {
       const project = await getProject(recovery.record.target.slug!)
       if (!recovery.status.completed) recoverTarget(recovery.record, project)
@@ -169,7 +170,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
 
   // 关闭创建弹窗并清空尚未提交的表单与文件状态。
   const closeCreateModal = () => {
-    setShowCreate(false)
+    setCreateMode(null)
     setCreateRecovery(null)
     setSelectedFile(null)
     upload.reset()
@@ -177,10 +178,10 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
     form.resetFields()
   }
 
-  // 提交项目基本信息和上传文件，完成一次静态项目部署。
+  // 空项目创建后进入凭据设置，上传建站完成后进入版本预览。
   const handleSubmit = async (values: CreateProjectForm) => {
     if (submitting) return
-    if (!selectedFile && !upload.readyToComplete) {
+    if (!empty && !selectedFile && !upload.readyToComplete) {
       setCreateError('请选择 ZIP、RAR 或 HTML 文件')
       return
     }
@@ -192,6 +193,13 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
     setSubmitting(true)
     setCreateError('')
     try {
+      if (empty) {
+        const { name, slug, description } = values
+        const project = await createEmptyProject({ name, slug, description })
+        closeCreateModal()
+        if (window.location.pathname === pathname) navigate(`/projects/${project.slug}/settings`)
+        return
+      }
       if (!upload.readyToComplete) {
         const latestStorage = await getStorage()
         setStorageStatus(latestStorage)
@@ -204,10 +212,10 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
       closeCreateModal()
       if (window.location.pathname === pathname) navigate(`/projects/${result.slug}/versions`)
     } catch (requestError) {
-      setCreateError(getErrorMessage(requestError, '部署失败'))
+      setCreateError(getErrorMessage(requestError, empty ? '创建项目失败' : '部署失败'))
     } finally {
       setSubmitting(false)
-      void loadStorage()
+      if (!empty) void loadStorage()
     }
   }
 
@@ -236,18 +244,23 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
           heading="你的静态项目，都放在这里。"
           description="上传 ZIP、RAR 或单个 HTML，StackNest 会校验并生成预览，确认后发布站点。"
           action={
-            <Button
-              type="primary"
-              className="h-11 w-full shrink-0 sm:h-8 sm:w-auto"
-              disabled={!canUpload}
-              onClick={() => setShowCreate(true)}
-            >
-              ＋ 部署静态项目
-            </Button>
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0">
+              <Button className="h-11 sm:h-8" onClick={() => setCreateMode('empty')}>
+                创建空项目
+              </Button>
+              <Button
+                type="primary"
+                className="h-11 w-full shrink-0 sm:h-8 sm:w-auto"
+                disabled={!canUpload}
+                onClick={() => setCreateMode('upload')}
+              >
+                ＋ 部署静态项目
+              </Button>
+            </div>
           }
         />
       )}
-      {!showCreate && !releaseTarget && (
+      {!createMode && !releaseTarget && (
         <UploadRecoveryBanner userId={user.id} onResume={resumeUpload} />
       )}
       {detail ? (
@@ -388,10 +401,10 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
                 <span className="text-xs">
                   {query.trim()
                     ? '换一个关键词试试。'
-                    : '上传单个 HTML，或包含 index.html 的 ZIP / RAR 开始部署。'}
+                    : '可以先创建空项目交给 AI 部署，也可以直接上传网站文件。'}
                 </span>
                 {!query.trim() && (
-                  <Button disabled={!canUpload} onClick={() => setShowCreate(true)}>
+                  <Button onClick={() => setCreateMode(canUpload ? 'upload' : 'empty')}>
                     创建第一个项目
                   </Button>
                 )}
@@ -455,13 +468,15 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
                           </a>
                         ) : (
                           <span
-                            className={`${statusClass} ${project.status === 'paused' ? 'bg-subtle text-muted' : 'bg-success-soft text-success'}`}
+                            className={`${statusClass} ${project.status === 'paused' || !latest ? 'bg-subtle text-muted' : 'bg-success-soft text-success'}`}
                           >
                             <i className="size-1.5 rounded-full bg-current" aria-hidden="true" />
                             {project.status === 'paused'
                               ? '已暂停'
                               : project.status === 'draft'
-                                ? '待发布'
+                                ? project.draft
+                                  ? '待发布'
+                                  : '待首次上传'
                                 : project.draft
                                   ? '已发布 · 有草稿'
                                   : '已发布'}
@@ -473,7 +488,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
                           className="min-w-0 font-semibold break-all xl:block xl:truncate"
                           title={latest?.fileName}
                         >
-                          {latest?.fileName ?? 'Static'}
+                          {latest?.fileName ?? '暂无文件'}
                         </strong>
                         <span className="text-xs text-dim xl:mt-1 xl:block">
                           {new Date(project.updatedAt).toLocaleString('zh-CN')}
@@ -502,9 +517,9 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
         </>
       )}
       <Modal
-        open={showCreate}
+        open={createMode !== null}
         centered
-        title="部署静态项目"
+        title={empty ? '创建空静态项目' : '部署静态项目'}
         footer={null}
         destroyOnHidden
         closable={!submitting && !upload.discarding}
@@ -513,9 +528,15 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
         onCancel={closeCreateModal}
       >
         <p className="-mt-1 mb-4.5 text-xs text-muted">
-          可上传单个 HTML，或根目录 / 唯一一级目录中包含 index.html 的压缩包。文件不超过{' '}
-          {formatBytes(maxUploadBytes)}
-          ，解压不超过 200 MiB。
+          {empty ? (
+            '创建后即可生成部署 Token，让 AI 上传首版预览。'
+          ) : (
+            <>
+              可上传单个 HTML，或根目录 / 唯一一级目录中包含 index.html 的压缩包。文件不超过{' '}
+              {formatBytes(maxUploadBytes)}
+              ，解压不超过 200 MiB。
+            </>
+          )}
         </p>
         {createError && <Alert className="mb-4" type="error" showIcon title={createError} />}
         <Form<CreateProjectForm>
@@ -565,50 +586,56 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
             >
               <Input size="large" placeholder="活动页、Demo、文档站..." />
             </Form.Item>
-            <Form.Item
-              className="col-span-full"
-              label="更新说明（可选）"
-              name="notes"
-              rules={[{ validator: validateProjectDescription }]}
-            >
-              <Input.TextArea rows={3} placeholder="记录首版内容或更新内容" />
-            </Form.Item>
-            <Form.Item className="col-span-full" label="静态项目文件" required>
-              <Upload.Dragger
-                disabled={submitting}
-                accept={siteUploadAccept}
-                maxCount={1}
-                beforeUpload={(file) => {
-                  if (!supportedSiteFile(file.name)) {
-                    setCreateError('请选择 ZIP、RAR 或 HTML 文件')
-                    return Upload.LIST_IGNORE
-                  }
-                  if (file.size > maxUploadBytes) {
-                    setCreateError(`上传文件不能超过 ${formatBytes(maxUploadBytes)}`)
-                    return Upload.LIST_IGNORE
-                  }
-                  setCreateError('')
-                  setSelectedFile(file)
-                  return false
-                }}
-                onRemove={() => setSelectedFile(null)}
+            {!empty && (
+              <Form.Item
+                className="col-span-full"
+                label="更新说明（可选）"
+                name="notes"
+                rules={[{ validator: validateProjectDescription }]}
               >
-                <p className="mx-auto mb-2 inline-grid h-7.5 w-16 place-items-center rounded-lg border border-line-strong bg-panel text-caption font-bold text-muted">
-                  静态文件
-                </p>
-                <p className="text-base">选择或拖入 HTML / ZIP / RAR 文件</p>
-                <p className="mt-1 text-sm text-muted">
-                  支持普通 HTML 或 Vite / React 构建后的 dist 压缩包
-                </p>
-              </Upload.Dragger>
-            </Form.Item>
+                <Input.TextArea rows={3} placeholder="记录首版内容或更新内容" />
+              </Form.Item>
+            )}
+            {!empty && (
+              <Form.Item className="col-span-full" label="静态项目文件" required>
+                <Upload.Dragger
+                  disabled={submitting}
+                  accept={siteUploadAccept}
+                  maxCount={1}
+                  beforeUpload={(file) => {
+                    if (!supportedSiteFile(file.name)) {
+                      setCreateError('请选择 ZIP、RAR 或 HTML 文件')
+                      return Upload.LIST_IGNORE
+                    }
+                    if (file.size > maxUploadBytes) {
+                      setCreateError(`上传文件不能超过 ${formatBytes(maxUploadBytes)}`)
+                      return Upload.LIST_IGNORE
+                    }
+                    setCreateError('')
+                    setSelectedFile(file)
+                    return false
+                  }}
+                  onRemove={() => setSelectedFile(null)}
+                >
+                  <p className="mx-auto mb-2 inline-grid h-7.5 w-16 place-items-center rounded-lg border border-line-strong bg-panel text-caption font-bold text-muted">
+                    静态文件
+                  </p>
+                  <p className="text-base">选择或拖入 HTML / ZIP / RAR 文件</p>
+                  <p className="mt-1 text-sm text-muted">
+                    支持普通 HTML 或 Vite / React 构建后的 dist 压缩包
+                  </p>
+                </Upload.Dragger>
+              </Form.Item>
+            )}
           </div>
-          <div className="rounded-lg bg-subtle px-3 py-2.5 text-caption text-dim">
-            单个 HTML 将作为 index.html 发布，资源请内嵌或使用外部地址；多文件项目上传 ZIP /
-            RAR，RAR 仅支持未加密单卷文件。
-          </div>
-          <UploadProgress upload={upload} />
-          {!canUpload && !submitting && (
+          {!empty && (
+            <div className="rounded-lg bg-subtle px-3 py-2.5 text-caption text-dim">
+              单个 HTML 将作为 index.html 发布，资源请内嵌或使用外部地址；多文件项目上传 ZIP /
+              RAR，RAR 仅支持未加密单卷文件。
+            </div>
+          )}
+          {!empty && <UploadProgress upload={upload} />}
+          {!empty && !canUpload && !submitting && (
             <Alert
               className="mt-4"
               type="warning"
@@ -627,18 +654,21 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
               type="primary"
               className="h-11 sm:h-8"
               htmlType="submit"
+              aria-label={empty ? '创建项目' : undefined}
               loading={submitting}
               disabled={
-                (!canUpload && !upload.readyToComplete) ||
-                (!selectedFile && !upload.readyToComplete) ||
+                submitting ||
+                (!empty && !upload.readyToComplete && (!canUpload || !selectedFile)) ||
                 upload.discarding
               }
             >
-              {upload.readyToComplete
-                ? '确认上传结果'
-                : upload.hasSession
-                  ? '继续上传'
-                  : '创建待发布版'}
+              {empty
+                ? '创建项目'
+                : upload.readyToComplete
+                  ? '确认上传结果'
+                  : upload.hasSession
+                    ? '继续上传'
+                    : '创建待发布版'}
             </Button>
           </div>
         </Form>

@@ -172,6 +172,25 @@ export const test = base.extend<{ api: MockAPI }>({
           })
         }
         if (path === '/api/projects' && method === 'GET') return reply({ projects: state.projects })
+        if (path === '/api/projects' && method === 'POST') {
+          const slug = body.slug || body.name.trim().toLowerCase().replaceAll(' ', '-')
+          if (state.projects.some((item) => item.slug === slug))
+            return reply({ error: '项目 slug 已存在' }, 409)
+          const project: Project = {
+            id: `prj-${slug}`,
+            slug,
+            name: body.name,
+            description: body.description,
+            ownerId: admin.id,
+            ownerEmail: admin.email,
+            status: 'draft',
+            siteUrl: `http://stack-nest-${slug}.localhost`,
+            createdAt: date,
+            updatedAt: date,
+          }
+          state.projects.push(project)
+          return reply(project, 201)
+        }
         const slug = path.split('/')[3]
         const index = state.projects.findIndex((project) => project.slug === slug)
         const project = state.projects[index]

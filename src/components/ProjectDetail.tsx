@@ -105,7 +105,9 @@ export default function ProjectDetail({
                   ? '已发布'
                   : project.status === 'paused'
                     ? '已暂停'
-                    : '尚未正式发布'}
+                    : project.draft
+                      ? '尚未正式发布'
+                      : '待首次上传'}
                 {project.draft ? ' · 有待发布版本' : ''}
               </p>
             </div>
@@ -125,7 +127,11 @@ export default function ProjectDetail({
                 disabled={!canUpload}
                 onClick={() => onAction(project, 'update')}
               >
-                {project.draft ? '更新待发布版' : '上传新版本'}
+                {project.draft
+                  ? '更新待发布版'
+                  : project.deployments?.length
+                    ? '上传新版本'
+                    : '上传首版'}
               </Button>
             </div>
           </header>
@@ -245,6 +251,9 @@ export default function ProjectDetail({
             {tab === 'settings' && (
               <section className="space-y-6 rounded-panel border border-line bg-panel p-5 shadow-panel">
                 <h2 className="font-semibold">项目设置</h2>
+                <LazyPanel>
+                  <ProjectDeployTokens key={project.id} slug={slug} projectId={project.id} />
+                </LazyPanel>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-medium">名称与说明</h3>
@@ -266,9 +275,6 @@ export default function ProjectDetail({
                     {project.status === 'paused' ? '恢复访问' : '暂停访问'}
                   </Button>
                 </div>
-                <LazyPanel>
-                  <ProjectDeployTokens key={project.id} slug={slug} projectId={project.id} />
-                </LazyPanel>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
                   <div>
                     <h3 className="text-sm font-medium">删除项目</h3>
