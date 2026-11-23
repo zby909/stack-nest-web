@@ -38,7 +38,7 @@ export default defineConfig({
     },
     {
       name: 'iphone',
-      testMatch: /(?:login|html-upload|upload-network|appearance|apps)\.spec\.ts$/,
+      testMatch: /(?:login|html-upload|upload-network|appearance|apps|project-refresh)\.spec\.ts$/,
       use: { ...devices['iPhone 13'], browserName: 'webkit' },
     },
   ],

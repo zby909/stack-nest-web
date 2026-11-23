@@ -1,5 +1,6 @@
-import { lazy, useEffect, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Empty, Spin } from 'antd'
+import axios from 'axios'
 import { getProject } from '../api/projects'
 import { getErrorMessage } from '../lib/format'
 import type { ProjectTab } from '../lib/router'
@@ -41,20 +42,55 @@ export default function ProjectDetail({
   onAction: (project: Project, action: DetailAction) => void
   onChanged: (project: Project) => void
 }) {
-  const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ project?: Project; error?: string } | null>(null)
-  useEffect(() => {
+  const activeRead = useRef<AbortController | null>(null)
+  const returnTimer = useRef<number | undefined>(undefined)
+  const previousView = useRef({ tab, refreshKey })
+
+  // refreshProject 只接收最后一次读取；网络暂时中断时保留已打开的表单。
+  const refreshProject = useCallback(() => {
+    window.clearTimeout(returnTimer.current)
+    activeRead.current?.abort()
     const controller = new AbortController()
+    activeRead.current = controller
     void getProject(slug, controller.signal)
       .then((project) => {
         if (!controller.signal.aborted) setResult({ project })
       })
       .catch((failure) => {
-        if (!controller.signal.aborted)
-          setResult({ error: getErrorMessage(failure, '项目详情加载失败') })
+        if (controller.signal.aborted) return
+        const status = axios.isAxiosError(failure) ? failure.response?.status : undefined
+        const inaccessible = status === 401 || status === 403 || status === 404
+        setResult((last) => ({
+          project: inaccessible ? undefined : last?.project,
+          error: getErrorMessage(failure, '项目详情加载失败'),
+        }))
       })
-    return () => controller.abort()
-  }, [slug, revision, refreshKey])
+  }, [slug])
+
+  useEffect(() => {
+    refreshProject()
+    // onReturn 合并桌面焦点与手机页面可见事件，一次切回只安排一次读取。
+    const onReturn = () => {
+      window.clearTimeout(returnTimer.current)
+      if (!document.hidden) returnTimer.current = window.setTimeout(refreshProject, 50)
+    }
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+      window.clearTimeout(returnTimer.current)
+      activeRead.current?.abort()
+    }
+  }, [refreshProject, refreshKey])
+
+  useEffect(() => {
+    const previous = previousView.current
+    if (tab === 'versions' && previous.tab !== tab && previous.refreshKey === refreshKey)
+      refreshProject()
+    previousView.current = { tab, refreshKey }
+  }, [refreshProject, refreshKey, tab])
   const project = result?.project
   useEffect(() => {
     if (project)
@@ -62,6 +98,8 @@ export default function ProjectDetail({
   }, [project, tab])
   // changed 在成功操作后立即展示新状态，并同步外层列表与空间统计。
   const changed = (updated: Project) => {
+    window.clearTimeout(returnTimer.current)
+    activeRead.current?.abort()
     setResult({ project: updated })
     onChanged(updated)
   }
@@ -74,26 +112,19 @@ export default function ProjectDetail({
       >
         ← 所有项目
       </RouteLink>
+      {result?.error && (
+        <Alert
+          className="mb-4"
+          type="error"
+          showIcon
+          title={result.error}
+          action={<Button onClick={refreshProject}>重试</Button>}
+        />
+      )}
       {!result ? (
         <div className="grid min-h-60 place-items-center">
           <Spin />
         </div>
-      ) : result.error ? (
-        <Alert
-          type="error"
-          showIcon
-          title={result.error}
-          action={
-            <Button
-              onClick={() => {
-                setResult(null)
-                setRevision((value) => value + 1)
-              }}
-            >
-              重试
-            </Button>
-          }
-        />
       ) : project ? (
         <>
           <header className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -288,7 +319,7 @@ export default function ProjectDetail({
             )}
           </div>
         </>
-      ) : (
+      ) : result.error ? null : (
         <Empty description="项目不存在" />
       )}
     </div>

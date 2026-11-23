@@ -113,13 +113,16 @@ test('预览草稿独立保留，确认发布后才替换正式版', async ({ pa
   expect(project.deployments?.[0].notes).toContain('第二行说明')
 })
 
-// 验证过期确认不会误发布新草稿，并且丢弃流程与首次未发布状态可正确恢复。
+// 验证过期确认不会误发布新草稿，即使后台刷新也仍绑定原版本。
 test('过期发布被拒绝，丢弃草稿保留项目与正式版', async ({ page, api }) => {
   const project = api.projects[0]
   project.draft = { id: 'candidate', status: 'draft', fileName: 'next.zip', createdAt: date }
   await page.goto(`/projects/${project.slug}/versions`)
   await page.getByRole('button', { name: '发布此版本' }).click()
-  project.draft.id = 'newer-candidate'
+  project.draft = { ...project.draft, id: 'newer-candidate', fileName: 'newer.zip' }
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByText('newer.zip', { exact: true })).toBeAttached()
+  await expect(page.getByRole('dialog').getByText('next.zip')).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: '确认发布' }).click()
   await expect(page.getByRole('dialog').getByText(/项目版本已发生变化/)).toBeVisible()
   expect(project.deployments?.[0].id).toBe('current-version')
@@ -127,7 +130,6 @@ test('过期发布被拒绝，丢弃草稿保留项目与正式版', async ({ pa
     .getByRole('dialog')
     .getByRole('button', { name: /^取\s*消$/ })
     .click()
-  await page.reload()
   await page
     .getByRole('article', { name: '待发布版', exact: true })
     .getByRole('button', { name: /^丢\s*弃$/ })
