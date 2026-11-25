@@ -43,6 +43,6 @@ pnpm format:check
 pnpm build
 ```
 
-自动整理用 `pnpm lint:fix` 和 `pnpm format`。行为变更运行 [浏览器回归](TESTING.md)。
+更新依赖后用 `pnpm audit` 核对锁文件。依赖或行为变更运行[浏览器回归](TESTING.md)。自动整理使用 `pnpm lint:fix` 和 `pnpm format`。
 
 运行 `pnpm design`，用示例数据浏览当前管理台。改动 React 组件和样式后，页面会热更新。[交互与离线视觉稿](../stacknest-html-design-neutral/README.md)

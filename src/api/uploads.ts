@@ -75,13 +75,13 @@ function forgetSession(session: UploadSession) {
   forgetRecovery(session)
 }
 
-// retryable 只重试网络中断、进度冲突和暂时繁忙，权限及内容错误必须交给用户处理。
+// retryable 只重试网络中断和服务暂时不可用；分片偏移另行核对。
 function retryable(error: unknown) {
   return (
     axios.isAxiosError(error) &&
     !axios.isCancel(error) &&
     (!error.response ||
-      [408, 409, 429, 502, 503, 504, 520, 521, 522, 523, 524].includes(error.response.status))
+      [408, 429, 502, 503, 504, 520, 521, 522, 523, 524].includes(error.response.status))
   )
 }
 
@@ -244,9 +244,10 @@ export async function uploadProject(
       failures = 0
     } catch (error) {
       progressActive = false
-      if (!retryable(error)) throw error
+      const statusCode = axios.isAxiosError(error) ? error.response?.status : undefined
+      if (statusCode !== 409 && !retryable(error)) throw error
       if (++failures > 3) throw stoppedUpload(error)
-      if (!axios.isAxiosError(error) || ![409, 429].includes(error.response?.status ?? 0))
+      if (statusCode !== 409 && statusCode !== 429)
         chunkSize = Math.max(minChunk, Math.floor(chunkSize / 2))
       notify({ phase: 'retrying', percent: confirmedPercent, confirmedPercent })
       await waitRetry(failures * 1500, signal)

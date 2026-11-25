@@ -31,6 +31,19 @@ test('大分片中断后缩小分片，完成 3.3 MiB HTML 上传', async ({ pag
   expect(api.projects[0].draft?.fileName).toBe(file.name)
 })
 
+// 完成请求的版本冲突需要用户处理，重复提交同一个版本无法解决。
+test('完成上传时遇到版本冲突，只请求一次并显示原因', async ({ page, api, hasTouch }) => {
+  let completions = 0
+  await page.route('**/api/uploads/*/complete', async (route) => {
+    completions++
+    await route.fulfill({ status: 409, json: { error: '项目版本已发生变化，请刷新后重试' } })
+  })
+  await updateHTML(page, hasTouch)
+  await expect(page.getByText(/项目版本已发生变化/).first()).toBeVisible()
+  expect(completions).toBe(1)
+  expect(api.uploads.publishCount).toBe(0)
+})
+
 // 模拟移动浏览器在请求失败后仍投递已排队的上传进度事件。
 test('连续失败停止重试，迟到的进度回调不能重新显示上传中', async ({ page, api, hasTouch }) => {
   await page.addInitScript(() => {
