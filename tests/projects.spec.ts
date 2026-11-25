@@ -31,7 +31,7 @@ test('空项目无需上传即可创建并进入部署 Token 设置', async ({ p
 })
 
 // 验证按两版合计排序、部分缺失排后以及搜索后刷新统计。
-test('空间统计、占用排序与刷新', async ({ page, api }) => {
+test('空间统计、占用排序与刷新', async ({ page, api, hasTouch }) => {
   const small = structuredClone(original)
   Object.assign(small, { id: 'small', name: '小项目', slug: 'small' })
   small.deployments = [{ ...small.deployments![0], files: { bytes: 100, count: 1 } }]
@@ -59,10 +59,10 @@ test('空间统计、占用排序与刷新', async ({ page, api }) => {
   await expect(details.getByText('统计暂不可用', { exact: true })).toBeVisible()
   await unknownRow.getByRole('button', { name: '查看版本空间详情' }).press('Escape')
   await expect(details).not.toBeVisible()
-  await selectOption(page, '项目排序', '占用从大到小')
+  await selectOption(page, '项目排序', '占用从大到小', hasTouch)
   await expect(page.locator('#projects article').first()).toContainText(original.name)
   await expect(page.locator('#projects article').last()).toContainText('缺失上一版的项目')
-  await selectOption(page, '项目排序', '占用从小到大')
+  await selectOption(page, '项目排序', '占用从小到大', hasTouch)
   await expect(page.locator('#projects article').first()).toContainText('小项目')
   await expect(page.locator('#projects article').last()).toContainText('缺失上一版的项目')
   await page.getByRole('textbox', { name: '搜索项目' }).fill('小项目')

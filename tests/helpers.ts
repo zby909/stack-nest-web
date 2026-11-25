@@ -34,13 +34,21 @@ export async function openMenu(page: Page, label: string) {
   return dialog
 }
 
-// selectOption 通过实际下拉框选择条件，不直接修改组件内部状态。
-export async function selectOption(page: Page, name: string, label: string) {
-  await page.getByRole('combobox', { name }).click()
-  await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-    .filter({ hasText: new RegExp(`^${label}$`) })
-    .click()
+// selectOption 等待浮层就位，按设备点选，并确认选项已显示在控件中。
+export async function selectOption(page: Page, name: string, label: string, hasTouch: boolean) {
+  const combo = page.getByRole('combobox', { name, exact: true })
+  await activateControl(combo, hasTouch)
+  await expect(combo).toHaveAttribute('aria-expanded', 'true')
+  const listId = await combo.getAttribute('aria-controls')
+  if (!listId) throw new Error(`下拉框未关联选项列表：${name}`)
+  const dropdown = page.locator('.ant-select-dropdown').filter({
+    has: page.locator(`[id=${JSON.stringify(listId)}]`),
+  })
+  await expect(dropdown).toBeVisible()
+  await expect(dropdown).not.toHaveClass(/\bant-slide-\w+-(?:appear|enter)(?:-\w+)?\b/)
+  await activateControl(dropdown.getByText(label, { exact: true }), hasTouch)
+  await expect(combo).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.ant-select').filter({ has: combo })).toContainText(label)
 }
 
 // openUsage 点按真实信息按钮，定位浮层内的版本统计。

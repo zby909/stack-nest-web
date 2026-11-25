@@ -40,7 +40,7 @@ test('添加邮箱的邀请确认', async ({ page, api }) => {
 })
 
 // 日志列表向服务端发送分页与组合条件，日期按本地时区转换。
-test('日志分页、筛选和重置', async ({ page, api }) => {
+test('日志分页、筛选和重置', async ({ page, api, hasTouch }) => {
   await page.goto('/activity')
   await expect(page.getByText('记录 1', { exact: true })).toBeVisible()
   await page.locator('.ant-pagination-item-2').click()
@@ -49,8 +49,8 @@ test('日志分页、筛选和重置', async ({ page, api }) => {
   await page.getByRole('textbox', { name: '筛选项目', exact: true }).fill('demo')
   await page.getByRole('textbox', { name: '搜索操作日志' }).fill('request-test')
   await page.getByRole('textbox', { name: '筛选操作人' }).fill(admin.email)
-  await selectOption(page, '筛选操作类型', '暂停')
-  await selectOption(page, '筛选操作结果', '成功')
+  await selectOption(page, '筛选操作类型', '暂停', hasTouch)
+  await selectOption(page, '筛选操作结果', '成功', hasTouch)
   await page.getByLabel('开始日期').fill('2026-10-01')
   await page.getByLabel('结束日期').fill('2026-10-02')
   await page.locator('form button[type=submit]').click()
@@ -72,7 +72,7 @@ test('日志分页、筛选和重置', async ({ page, api }) => {
     ['app-cancel', '取消部署'],
     ['user-delete', '删除邮箱'],
   ]) {
-    await selectOption(page, '筛选操作类型', label)
+    await selectOption(page, '筛选操作类型', label, hasTouch)
     await page.locator('form button[type=submit]').click()
     await expect.poll(() => api.logQueries.at(-1)?.action).toBe(action)
     await expect(
@@ -199,7 +199,7 @@ for (const mode of ['禁止访问', '禁止写入'] as const) {
 }
 
 // 超管添加管理员需明确选择角色，每次确认仍默认普通用户且不发送邀请。
-test('超管添加管理员且下次恢复默认角色', async ({ page, api }) => {
+test('超管添加管理员且下次恢复默认角色', async ({ page, api, hasTouch }) => {
   api.role = 'superadmin'
   await page.goto('/users')
   const email = page.getByRole('textbox', { name: '新用户邮箱' })
@@ -207,7 +207,7 @@ test('超管添加管理员且下次恢复默认角色', async ({ page, api }) =
   await page.getByRole('button', { name: '添加邮箱', exact: true }).click()
   let dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('checkbox', { name: '发送邀请邮件' })).not.toBeChecked()
-  await selectOption(page, '新增邮箱角色', '管理员')
+  await selectOption(page, '新增邮箱角色', '管理员', hasTouch)
   await expect(dialog.getByText(/可管理所有项目、普通用户邮箱并查看服务器信息/)).toBeVisible()
   await dialog.getByRole('button', { name: '确认添加', exact: true }).click()
   await expect(dialog).not.toBeVisible()

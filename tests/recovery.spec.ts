@@ -120,6 +120,16 @@ test('恢复任务拒绝同名同大小的错误文件并允许重新选择', as
   api.uploads.failOffset = 4 * 1024 ** 2
   await page.goto('/projects')
   const paused = await startUpdate(page)
+  const [originalId] = api.uploads.records.keys()
+  // 恢复横幅可以查询原任务；选择错误文件后应禁止创建、写入、发布或操作其他任务。
+  const unexpectedUploadRequests = (since: number) =>
+    api.requests
+      .slice(since)
+      .filter(
+        ({ path, method }) =>
+          path.startsWith('/api/uploads') &&
+          !(method === 'GET' && path === `/api/uploads/${originalId}`),
+      )
   const requestsBeforeReselect = api.requests.length
   await paused
     .locator('input[type=file]')
@@ -128,11 +138,7 @@ test('恢复任务拒绝同名同大小的错误文件并允许重新选择', as
   await expect(firstRetry).not.toHaveClass(/ant-btn-loading/)
   await firstRetry.click()
   await expect(paused.getByText(/选中的文件与原上传不一致/)).toBeVisible()
-  expect(
-    api.requests
-      .slice(requestsBeforeReselect)
-      .filter((item) => item.path.startsWith('/api/uploads')),
-  ).toHaveLength(0)
+  expect(unexpectedUploadRequests(requestsBeforeReselect)).toHaveLength(0)
   expect(api.uploads.records.size).toBe(1)
   await page.reload()
   await page.getByRole('button', { name: '继续上次上传' }).click()
@@ -143,9 +149,7 @@ test('恢复任务拒绝同名同大小的错误文件并允许重新选择', as
     .setInputFiles({ ...file, buffer: Buffer.alloc(content.length, 66) })
   await dialog.getByRole('button', { name: '继续上传', exact: true }).click()
   await expect(dialog.getByText(/选中的文件与原上传不一致/)).toBeVisible()
-  expect(
-    api.requests.slice(before).filter((item) => item.path.startsWith('/api/uploads')),
-  ).toHaveLength(0)
+  expect(unexpectedUploadRequests(before)).toHaveLength(0)
   expect([...api.uploads.records.values()][0].offset).toBe(4 * 1024 ** 2)
   const retry = dialog.getByRole('button', { name: /继续上传$/ })
   await expect(retry).not.toHaveClass(/ant-btn-loading/)

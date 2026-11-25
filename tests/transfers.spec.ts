@@ -119,7 +119,7 @@ test('暂停后可放弃临时上传', async ({ page, api }) => {
 })
 
 // 验证目录导航、跨目录搜索、版本切换及错误恢复，文件名不能执行 HTML。
-test('文件目录、搜索与版本切换', async ({ page, api, isMobile }, testInfo) => {
+test('文件目录、搜索与版本切换', async ({ page, api, isMobile, hasTouch }, testInfo) => {
   await page.goto('/projects')
   const dialog = await openMenu(page, '查看文件')
   await expect(dialog.getByText('index.html', { exact: true })).toBeVisible()
@@ -133,7 +133,7 @@ test('文件目录、搜索与版本切换', async ({ page, api, isMobile }, tes
   await expect(dialog.getByText('<script>alert(1)</script>.txt', { exact: true })).toBeVisible()
   await expect(dialog.locator('script')).toHaveCount(0)
   await assertFits(page)
-  await selectOption(page, '文件版本', '上一版本')
+  await selectOption(page, '文件版本', '上一版本', hasTouch)
   await expect(dialog.getByText('old.css', { exact: true })).toBeVisible()
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   for (const colorScheme of ['light', 'dark'] as const) {
