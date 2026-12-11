@@ -3,10 +3,14 @@ export interface AuthUser {
   email: string
   role: 'superadmin' | 'admin' | 'user'
   createdAt: string
+  roleProtected?: boolean
+  activeSessions?: number
+  lastLoginAt?: string
 }
 
 export interface UserListResponse {
   users: AuthUser[]
+  canManageSuperAdmins: boolean
   invitationLoginUrl?: string
 }
 

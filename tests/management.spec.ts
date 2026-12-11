@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.ts'
-import { navigate, selectOption } from './helpers.ts'
+import { assertFits, navigate, selectOption } from './helpers.ts'
 import { admin } from './data.ts'
 
 // 邮箱确认每次默认不发邀请，取消不请求接口，发信失败不会丢失已创建的用户。
@@ -71,6 +71,8 @@ test('日志分页、筛选和重置', async ({ page, api, hasTouch }) => {
   for (const [action, label] of [
     ['app-cancel', '取消部署'],
     ['user-delete', '删除邮箱'],
+    ['login', '登录'],
+    ['logout', '退出登录'],
   ]) {
     await selectOption(page, '筛选操作类型', label, hasTouch)
     await page.locator('form button[type=submit]').click()
@@ -274,4 +276,96 @@ test('超管调整已有用户角色', async ({ page, api }) => {
   api.role = 'admin'
   await page.reload()
   await expect(page.getByRole('button', { name: '设为管理员', exact: true })).toHaveCount(0)
+})
+
+// 部署指定的账号才有超管授权入口，撤销后角色回到管理员。
+test('指定超管确认授权、撤销和角色冲突', async ({ page, api }) => {
+  api.role = 'superadmin'
+  api.users.push(
+    { ...admin, id: 'protected', email: 'protected@example.com', roleProtected: true },
+    { ...admin, id: 'manager', email: 'manager@example.com', activeSessions: 2 },
+  )
+  await page.goto('/users')
+  const grant = page.getByRole('button', { name: '设为超管', exact: true })
+  const revoke = page.getByRole('button', { name: '撤销超管', exact: true })
+  const dialog = page.getByRole('dialog')
+  await expect(grant).toHaveCount(1)
+  await grant.click()
+  await expect(dialog.getByText('manager@example.com', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/不能授权或撤销其他超管/)).toBeVisible()
+  await dialog.getByRole('button', { name: /^取\s*消$/ }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(api.requests.filter((r) => r.path.endsWith('/role'))).toHaveLength(0)
+  await grant.click()
+  await dialog.getByRole('button', { name: '确认设为超管' }).click()
+  await expect(revoke).toBeVisible()
+  await expect(page.getByText(/有效会话 0/)).toBeVisible()
+  expect(api.requests.findLast((r) => r.path.endsWith('/role'))?.body).toEqual({
+    role: 'superadmin',
+    expectedRole: 'admin',
+  })
+  await page.reload()
+  await revoke.click()
+  await dialog.getByRole('button', { name: '确认撤销超管' }).click()
+  await expect(grant).toBeVisible()
+  expect(api.requests.findLast((r) => r.path.endsWith('/role'))?.body).toEqual({
+    role: 'admin',
+    expectedRole: 'superadmin',
+  })
+  await grant.click()
+  api.users[2].role = 'user'
+  await dialog.getByRole('button', { name: '确认设为超管' }).click()
+  await expect(dialog.getByText(/角色已变化/)).toBeVisible()
+  await assertFits(page)
+  api.users[2].role = 'admin'
+  api.delegated = true
+  await page.reload()
+  await expect(page.getByRole('button', { name: '撤销管理员', exact: true })).toHaveCount(1)
+  await expect(grant).toHaveCount(0)
+  await expect(revoke).toHaveCount(0)
+})
+
+// 记录弹窗锁定账号而非邮箱，切换时重置分页；管理员不能查看别人的登录情况。
+test('按成员查看操作和登录记录', async ({ page, api }) => {
+  api.role = 'superadmin'
+  api.users.push({
+    ...admin,
+    id: 'second',
+    email: 'second@example.com',
+    role: 'user',
+    activeSessions: 2,
+    lastLoginAt: '2026-12-10T14:00:00Z',
+  })
+  await page.goto('/users')
+  const row = page.getByTitle('second@example.com', { exact: true }).locator('../..')
+  const open = row.getByRole('button', { name: '活动记录' })
+  const dialog = page.getByRole('dialog')
+  await expect(row.getByText(/最近登录.*有效会话 2/)).toBeVisible()
+  await open.click()
+  await expect(dialog.getByText('记录 1', { exact: true })).toBeVisible()
+  await expect(dialog.getByLabel('筛选操作人')).toHaveCount(0)
+  await dialog.locator('.ant-pagination-item-2').click()
+  await expect(dialog.getByText('记录 11', { exact: true })).toBeVisible()
+  expect(api.logQueries.at(-1)).toMatchObject({
+    actorId: 'second',
+    category: 'operation',
+    page: '2',
+  })
+  await dialog.getByText('登录记录', { exact: true }).click()
+  for (const label of ['登录成功', '登录失败', '退出登录成功']) {
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible()
+  }
+  expect(api.logQueries.at(-1)).toMatchObject({ actorId: 'second', category: 'auth', page: '1' })
+  await assertFits(page)
+  await page.screenshot({
+    path: `test-results/login-history-${test.info().project.name}.png`,
+    animations: 'disabled',
+  })
+  api.role = 'admin'
+  await page.reload()
+  await expect(open).toBeVisible()
+  await expect(row.getByText(/有效会话/)).toHaveCount(0)
+  await open.click()
+  await expect(dialog.getByText('记录 1', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('登录记录', { exact: true })).toHaveCount(0)
 })

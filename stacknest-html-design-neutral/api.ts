@@ -5,6 +5,7 @@ import {
   diagnostics,
   events,
   filesByVersion,
+  manager,
   member,
   network,
   owner,
@@ -20,12 +21,14 @@ const guestCookie = 'stacknest_visual_guest=1'
 // activityPage 应用页面实际提交的筛选条件，以便在视觉稿中查看有结果和空结果的布局。
 function activityPage(query: URLSearchParams) {
   const keyword = query.get('q')?.trim().toLowerCase()
-  const fields = ['slug', 'actor', 'action', 'status'] as const
+  const fields = ['slug', 'actor', 'actorId', 'action', 'status'] as const
+  const category = query.get('category')
   const from = query.get('from')
   const to = query.get('to')
   const filtered = events.filter(
     (event) =>
       fields.every((key) => !query.get(key) || query.get(key) === event[key]) &&
+      (!category || (category === 'auth') === ['login', 'logout'].includes(event.action)) &&
       (!keyword ||
         [event.slug, event.actor, event.message, event.id, event.fileName]
           .join(' ')
@@ -101,7 +104,11 @@ export const visualAPI: Connect.NextHandleFunction = (request, response, next) =
     case '/api/storage':
       return reply(storage)
     case '/api/users':
-      return reply({ users: [owner, member], invitationLoginUrl: '/__visual/login' })
+      return reply({
+        users: [owner, manager, member],
+        canManageSuperAdmins: true,
+        invitationLoginUrl: '/__visual/login',
+      })
     case '/api/activity':
       return reply(activityPage(url.searchParams))
     case '/api/system':

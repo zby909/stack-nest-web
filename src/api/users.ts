@@ -24,8 +24,8 @@ export async function addUser(
 // changeUserRole 只有超管可修改角色，附带原角色以识别过期确认。
 export async function changeUserRole(
   id: string,
-  role: 'user' | 'admin',
-  expectedRole: 'user' | 'admin',
+  role: AuthUser['role'],
+  expectedRole: AuthUser['role'],
 ) {
   return (
     await http.put<AuthUser>(`/api/users/${encodeURIComponent(id)}/role`, { role, expectedRole })

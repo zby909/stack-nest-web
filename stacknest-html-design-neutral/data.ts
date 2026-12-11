@@ -14,12 +14,25 @@ export const owner: AuthUser = {
   id: 'owner',
   email: 'owner@example.com',
   role: 'superadmin',
+  roleProtected: true,
+  activeSessions: 2,
+  lastLoginAt: '2026-10-12T05:30:00Z',
   createdAt: date,
 }
 export const member: AuthUser = {
   id: 'editor',
   email: 'editor@example.com',
   role: 'user',
+  activeSessions: 0,
+  createdAt: date,
+}
+
+export const manager: AuthUser = {
+  id: 'manager',
+  email: 'manager@example.com',
+  role: 'admin',
+  activeSessions: 1,
+  lastLoginAt: '2026-10-12T04:30:00Z',
   createdAt: date,
 }
 
@@ -236,14 +249,17 @@ export const events: ActivityEvent[] = (
       fileName: 'handbook.zip',
       message: '已发布正式版',
     },
+    { id: 'demo-login', action: 'login', message: '已通过邮箱验证码登录' },
+    { id: 'manager-login', action: 'login', message: '已通过邮箱验证码登录' },
   ] as const
 ).map((event, i) => ({
   ...event,
-  actor: owner.email,
+  actor: event.id === 'manager-login' ? manager.email : owner.email,
+  actorId: event.id === 'manager-login' ? manager.id : owner.id,
   status: 'succeeded',
   createdAt: new Date(Date.parse(date) - i * 3600000).toISOString(),
   archiveBytes: 0,
   expandedBytes: 0,
   fileCount: 0,
-  durationMs: 380,
+  durationMs: event.action === 'login' ? 0 : 380,
 }))

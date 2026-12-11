@@ -21,6 +21,7 @@ type MockAPI = {
   networkConflict: boolean
   projects: Project[]
   users: AuthUser[]
+  delegated: boolean
   requests: RecordedRequest[]
   unexpected: string[]
   editError: boolean
@@ -64,6 +65,7 @@ export const test = base.extend<{ api: MockAPI }>({
         },
         projects: [structuredClone(original)],
         users: [structuredClone(admin)],
+        delegated: false,
         requests: [],
         unexpected: [],
         editError: false,
@@ -290,12 +292,19 @@ export const test = base.extend<{ api: MockAPI }>({
           }
         }
         if (path.startsWith('/api/users/') && path.endsWith('/role') && method === 'PUT') {
-          const input = request.postDataJSON() as { role: 'admin' | 'user'; expectedRole: string }
+          const input = request.postDataJSON() as { role: AuthUser['role']; expectedRole: string }
           const target = state.users.find((u) => path === `/api/users/${u.id}/role`)
           if (state.role !== 'superadmin') return reply({ error: '禁止修改角色' }, 403)
           if (!target) return reply({ error: '用户不存在' }, 404)
+          if (
+            target.roleProtected ||
+            target.id === admin.id ||
+            (state.delegated && [input.role, target.role].includes('superadmin'))
+          )
+            return reply({ error: '禁止修改角色' }, 403)
           if (target.role !== input.expectedRole) return reply({ error: '角色已变化，请刷新' }, 409)
           target.role = input.role
+          target.activeSessions = 0
           return reply(target)
         }
         if (path === '/api/users' && method === 'POST') {
@@ -312,10 +321,38 @@ export const test = base.extend<{ api: MockAPI }>({
           )
         }
         if (path === '/api/users' && method === 'GET')
-          return reply({ users: state.users, invitationLoginUrl: 'https://example.com/login' })
+          return reply({
+            users: state.users.map((member) => ({
+              ...member,
+              ...(member.id === admin.id ? { role: state.role } : {}),
+              ...(state.role === 'superadmin' || member.id === admin.id
+                ? {}
+                : { activeSessions: undefined, lastLoginAt: undefined }),
+            })),
+            canManageSuperAdmins: state.role === 'superadmin' && !state.delegated,
+            invitationLoginUrl: 'https://example.com/login',
+          })
         if (path === '/api/activity' && method === 'GET') {
           const query = Object.fromEntries(url.searchParams)
           state.logQueries.push(query)
+          if (query.actorId && query.category === 'auth') {
+            const member = state.users.find((item) => item.id === query.actorId)
+            if (!member || (state.role !== 'superadmin' && member.id !== admin.id))
+              return reply({ error: '禁止查看登录记录' }, 403)
+            const events = [
+              { action: 'logout', message: '已主动退出本次会话', status: 'succeeded' },
+              { action: 'login', message: '已通过邮箱验证码登录', status: 'succeeded' },
+              { action: 'login', message: '验证码无效或已过期，未建立会话', status: 'failed' },
+            ].map((event, i) => ({
+              ...event,
+              actorId: member.id,
+              actor: member.email,
+              id: 'login-' + i,
+              createdAt: date,
+              durationMs: 0,
+            }))
+            return reply({ events, total: events.length, page: 1, pageSize: 10 })
+          }
           const page = Number(query.page || 1),
             pageSize = Number(query.pageSize || 50),
             total = query.slug ? 1 : 125
@@ -325,7 +362,7 @@ export const test = base.extend<{ api: MockAPI }>({
               id: `event-${(page - 1) * pageSize + i + 1}`,
               message: `记录 ${(page - 1) * pageSize + i + 1}`,
               action: query.action || 'pause',
-              actor: admin.email,
+              actor: state.users.find((item) => item.id === query.actorId)?.email ?? admin.email,
               slug: query.slug || 'demo',
               status: 'succeeded',
               durationMs: 10,

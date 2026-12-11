@@ -27,8 +27,8 @@ const headings = {
     heading: '让应用运行起来。',
     description: '填写镜像地址，部署单个 HTTP 服务并管理运行状态。',
   },
-  activity: { heading: '每次操作，都有记录。', description: '查看发布结果、失败原因和存储用量。' },
-  users: { heading: '管理登录邮箱', description: '只有名单中的邮箱可以接收登录验证码。' },
+  activity: { heading: '操作日志', description: '查看登录、项目发布和管理操作的结果。' },
+  users: { heading: '管理登录邮箱', description: '维护成员权限，查看操作与登录记录。' },
   system: {
     heading: '服务器运行状态',
     description: '查看 CPU、内存和数据卷空间，数据每 30 秒更新。',

@@ -36,6 +36,8 @@ export type ActivityEvent = {
   id: string
   createdAt: string
   action:
+    | 'login'
+    | 'logout'
     | 'create'
     | 'upload'
     | 'update'
@@ -65,6 +67,7 @@ export type ActivityEvent = {
   tokenName?: string
   tokenId?: string
   actor: string
+  actorId?: string
   slug?: string
   fileName?: string
   archiveBytes: number
@@ -91,6 +94,8 @@ export type ActivityQuery = {
   action?: ActivityEvent['action']
   status?: ActivityEvent['status']
   actor?: string
+  actorId?: string
+  category?: 'auth' | 'operation'
   q?: string
   from?: string
   to?: string

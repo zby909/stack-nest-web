@@ -1,4 +1,5 @@
 import UserRoleModal from './UserRoleModal'
+import UserActivityModal from './UserActivityModal'
 import { roleLabel } from '../lib/permissions'
 import { useEffect, useState } from 'react'
 import axios from 'axios'
@@ -8,7 +9,12 @@ import type { AuthUser } from '../types/auth'
 
 // UserManagement 允许管理员维护可登录邮箱列表。
 function UserManagement({ user }: { user: AuthUser }) {
-  const [roleTarget, setRoleTarget] = useState<AuthUser | null>(null)
+  const [roleChange, setRoleChange] = useState<{ target: AuthUser; role: AuthUser['role'] } | null>(
+    null,
+  )
+  const [activityTarget, setActivityTarget] = useState<AuthUser | null>(null)
+  const [canManageSuperAdmins, setCanManageSuperAdmins] = useState(false)
+  const isSuper = user.role === 'superadmin'
   const [addRole, setAddRole] = useState<'user' | 'admin'>('user')
   const [form] = Form.useForm<{ email: string }>()
   const [users, setUsers] = useState<AuthUser[]>([])
@@ -29,6 +35,7 @@ function UserManagement({ user }: { user: AuthUser }) {
     try {
       const result = await listUsers()
       setUsers(result.users)
+      setCanManageSuperAdmins(result.canManageSuperAdmins)
       setInvitationLoginUrl(result.invitationLoginUrl ?? '')
       if (!result.invitationLoginUrl) setSendInvitation(false)
     } catch {
@@ -69,7 +76,7 @@ function UserManagement({ user }: { user: AuthUser }) {
     setNotice(null)
     try {
       const added = await addUser(addTarget, sendInvitation, addRole)
-      setUsers((current) => [...current, added])
+      setUsers((current) => [...current, isSuper ? { ...added, activeSessions: 0 } : added])
       form.resetFields()
       setAddTarget(null)
       setSendInvitation(false)
@@ -126,7 +133,11 @@ function UserManagement({ user }: { user: AuthUser }) {
         <div className="min-w-0">
           <h2 className="text-base font-bold">登录邮箱</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted sm:text-xs">
-            普通用户管理自己的项目，管理员可管理所有项目和邮箱。
+            {canManageSuperAdmins
+              ? '要授权超管，请先将成员设为管理员，再点“设为超管”。部署指定的账号受保护。'
+              : isSuper
+                ? '可调整管理员权限和查看登录记录。只有部署指定的超管能授予或撤销超管权限。'
+                : '可管理普通用户邮箱、查看成员操作记录。仅能查看自己的登录记录。'}
           </p>
         </div>
         <Button
@@ -195,7 +206,10 @@ function UserManagement({ user }: { user: AuthUser }) {
       ) : (
         <div className="mt-5 divide-y divide-line overflow-hidden rounded-xl border border-line">
           {users.map((member) => (
-            <div className="flex items-center justify-between gap-3 p-3.5" key={member.id}>
+            <div
+              className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+              key={member.id}
+            >
               <div className="min-w-0 flex-1">
                 <strong className="block text-sm break-all" title={member.email}>
                   {member.email}
@@ -203,20 +217,58 @@ function UserManagement({ user }: { user: AuthUser }) {
                 <span className="mt-1 block text-xs text-dim">
                   {roleLabel(member)} · {new Date(member.createdAt).toLocaleDateString('zh-CN')}{' '}
                   加入
+                  {member.id === user.id && ' · 我'}
+                  {member.roleProtected && ' · 部署指定'}
                 </span>
+                {member.activeSessions !== undefined && (
+                  <span className="mt-1 block text-xs leading-relaxed text-muted">
+                    {member.lastLoginAt
+                      ? `最近登录 ${new Date(member.lastLoginAt).toLocaleString('zh-CN')}`
+                      : '暂无登录记录'}
+                    {' · '}有效会话 {member.activeSessions}
+                  </span>
+                )}
               </div>
-              <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-                {user.role === 'superadmin' &&
-                  member.role !== 'superadmin' &&
-                  member.id !== user.id && (
-                    <Button
-                      className="h-11 sm:h-8"
-                      disabled={saving}
-                      onClick={() => setRoleTarget(member)}
-                    >
-                      {member.role === 'user' ? '设为管理员' : '撤销管理员'}
-                    </Button>
-                  )}
+              <div className="flex flex-wrap gap-2 lg:justify-end">
+                <Button
+                  className="h-11 sm:h-8"
+                  disabled={saving}
+                  onClick={() => setActivityTarget(member)}
+                >
+                  活动记录
+                </Button>
+                {isSuper && !member.roleProtected && member.id !== user.id && (
+                  <>
+                    {canManageSuperAdmins && member.role !== 'user' && (
+                      <Button
+                        className="h-11 sm:h-8"
+                        disabled={saving}
+                        onClick={() =>
+                          setRoleChange({
+                            target: member,
+                            role: member.role === 'admin' ? 'superadmin' : 'admin',
+                          })
+                        }
+                      >
+                        {member.role === 'admin' ? '设为超管' : '撤销超管'}
+                      </Button>
+                    )}
+                    {member.role !== 'superadmin' && (
+                      <Button
+                        className="h-11 sm:h-8"
+                        disabled={saving}
+                        onClick={() =>
+                          setRoleChange({
+                            target: member,
+                            role: member.role === 'user' ? 'admin' : 'user',
+                          })
+                        }
+                      >
+                        {member.role === 'user' ? '设为管理员' : '撤销管理员'}
+                      </Button>
+                    )}
+                  </>
+                )}
                 {member.role === 'user' && (
                   <Button
                     danger
@@ -232,16 +284,27 @@ function UserManagement({ user }: { user: AuthUser }) {
           ))}
         </div>
       )}
-      {roleTarget && (
+      {activityTarget && (
+        <UserActivityModal
+          member={activityTarget}
+          canViewLogins={isSuper || activityTarget.id === user.id}
+          onClose={() => setActivityTarget(null)}
+        />
+      )}
+      {roleChange && (
         <UserRoleModal
-          target={roleTarget}
-          onClose={() => setRoleTarget(null)}
+          {...roleChange}
+          onClose={() => setRoleChange(null)}
           onSaved={(updated) => {
-            setUsers((current) => current.map((item) => (item.id === updated.id ? updated : item)))
-            setRoleTarget(null)
+            setUsers((current) =>
+              current.map((item) =>
+                item.id === updated.id ? { ...item, ...updated, activeSessions: 0 } : item,
+              ),
+            )
+            setRoleChange(null)
             setNotice({
               type: 'success',
-              text: `${updated.email} 的角色已调整，原登录会话已撤销。`,
+              text: `${updated.email} 已设为${roleLabel(updated)}，原登录会话已撤销。`,
             })
           }}
         />

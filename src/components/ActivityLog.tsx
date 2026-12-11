@@ -5,6 +5,8 @@ import { formatBytes, getErrorMessage } from '../lib/format'
 import type { ActivityEvent, ActivityPage, ActivityQuery } from '../types/operations'
 
 const actions: Record<ActivityEvent['action'], string> = {
+  login: '登录',
+  logout: '退出登录',
   create: '创建空项目',
   upload: '上传',
   update: '更新',
@@ -42,10 +44,14 @@ type Filters = {
   end?: string
 }
 
-// ActivityLog 在服务端保留的日志范围内按条件分页，旧请求不会覆盖新的查询结果。
-export default function ActivityLog({ slug }: { slug?: string }) {
+type LogScope =
+  | { slug?: string; actorId?: never; category?: never }
+  | { slug?: never; actorId: string; category: 'auth' | 'operation' }
+
+// ActivityLog 项目和成员详情复用相同的查询与分页，固定范围不会被清除筛选重置。
+export default function ActivityLog({ slug, actorId, category }: LogScope) {
   const [form] = Form.useForm<Filters>()
-  const [query, setQuery] = useState<ActivityQuery>({ page: 1, pageSize: 50 })
+  const [query, setQuery] = useState<ActivityQuery>({ page: 1, pageSize: actorId ? 10 : 50 })
   const [result, setResult] = useState<ActivityPage>({
     events: [],
     total: 0,
@@ -62,7 +68,10 @@ export default function ActivityLog({ slug }: { slug?: string }) {
       setLoading(true)
       setError('')
       try {
-        const next = await listActivity({ ...query, slug: slug ?? query.slug }, controller.signal)
+        const next = await listActivity(
+          { ...query, actorId, category, slug: slug ?? query.slug },
+          controller.signal,
+        )
         if (!controller.signal.aborted) setResult(next)
       } catch (failure) {
         if (!controller.signal.aborted) setError(getErrorMessage(failure, '操作日志加载失败'))
@@ -72,7 +81,7 @@ export default function ActivityLog({ slug }: { slug?: string }) {
     }
     void load()
     return () => controller.abort()
-  }, [query, slug])
+  }, [query, slug, actorId, category])
 
   // search 按浏览器所在时区转换日期，结束日期包含当天并在修改筛选时回到第一页。
   const search = (values: Filters) => {
@@ -107,12 +116,18 @@ export default function ActivityLog({ slug }: { slug?: string }) {
   }
 
   return (
-    <section className="rounded-panel border border-line bg-panel p-4 shadow-panel sm:p-5">
+    <section
+      className={actorId ? '' : 'rounded-panel border border-line bg-panel p-4 shadow-panel sm:p-5'}
+    >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">操作日志</h2>
+          {!actorId && <h2 className="text-base font-semibold">操作日志</h2>}
           <p className="mt-1 text-sm leading-relaxed text-muted sm:text-xs">
-            查询服务器保留的操作记录；旧记录会随日志轮转清理。日期按你当前设备的时区计算。
+            {category === 'auth'
+              ? '展示保留的验证和退出记录。失败仅代表有人尝试登录该账号。'
+              : actorId
+                ? '仅显示该账号发起的操作，旧记录会随日志轮转清理。'
+                : '查询服务器保留的操作记录；旧记录会随日志轮转清理。日期按你当前设备的时区计算。'}
           </p>
         </div>
         <Button
@@ -123,73 +138,77 @@ export default function ActivityLog({ slug }: { slug?: string }) {
           刷新
         </Button>
       </div>
-      <Form form={form} layout="vertical" onFinish={search} className="mb-4" requiredMark={false}>
-        <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Form.Item label="关键词" name="q">
-            <Input
-              size="large"
-              aria-label="搜索操作日志"
-              allowClear
-              maxLength={256}
-              placeholder="项目、文件、请求编号或内容"
-            />
-          </Form.Item>
-          <Form.Item label="项目标识" name="slug" hidden={!!slug}>
-            <Input
-              size="large"
-              aria-label="筛选项目"
-              allowClear
-              maxLength={52}
-              placeholder="完整 slug，例如 demo"
-            />
-          </Form.Item>
-          <Form.Item label="操作类型" name="action">
-            <Select
-              size="large"
-              aria-label="筛选操作类型"
-              virtual={false}
-              allowClear
-              placeholder="全部操作"
-              options={Object.entries(actions).map(([value, label]) => ({ value, label }))}
-            />
-          </Form.Item>
-          <Form.Item label="操作结果" name="status">
-            <Select
-              size="large"
-              aria-label="筛选操作结果"
-              allowClear
-              placeholder="全部结果"
-              options={[
-                { value: 'succeeded', label: '成功' },
-                { value: 'failed', label: '失败' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="操作人邮箱" name="actor">
-            <Input
-              size="large"
-              aria-label="筛选操作人"
-              allowClear
-              maxLength={254}
-              placeholder="完整邮箱"
-            />
-          </Form.Item>
-          <Form.Item label="开始日期" name="start">
-            <Input size="large" type="date" aria-label="开始日期" />
-          </Form.Item>
-          <Form.Item label="结束日期（含当天）" name="end">
-            <Input size="large" type="date" aria-label="结束日期" />
-          </Form.Item>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="primary" htmlType="submit" className="h-11 sm:h-8" loading={loading}>
-            查询
-          </Button>
-          <Button className="h-11 sm:h-8" onClick={clearFilters}>
-            清除筛选
-          </Button>
-        </div>
-      </Form>
+      {!actorId && (
+        <Form form={form} layout="vertical" onFinish={search} className="mb-4" requiredMark={false}>
+          <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Form.Item label="关键词" name="q">
+              <Input
+                size="large"
+                aria-label="搜索操作日志"
+                allowClear
+                maxLength={256}
+                placeholder="项目、文件、请求编号或内容"
+              />
+            </Form.Item>
+            <Form.Item label="项目标识" name="slug" hidden={!!slug}>
+              <Input
+                size="large"
+                aria-label="筛选项目"
+                allowClear
+                maxLength={52}
+                placeholder="完整 slug，例如 demo"
+              />
+            </Form.Item>
+            <Form.Item label="操作类型" name="action">
+              <Select
+                size="large"
+                aria-label="筛选操作类型"
+                virtual={false}
+                allowClear
+                placeholder="全部操作"
+                options={Object.entries(actions)
+                  .filter(([value]) => !slug || (value !== 'login' && value !== 'logout'))
+                  .map(([value, label]) => ({ value, label }))}
+              />
+            </Form.Item>
+            <Form.Item label="操作结果" name="status">
+              <Select
+                size="large"
+                aria-label="筛选操作结果"
+                allowClear
+                placeholder="全部结果"
+                options={[
+                  { value: 'succeeded', label: '成功' },
+                  { value: 'failed', label: '失败' },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item label="操作人邮箱" name="actor">
+              <Input
+                size="large"
+                aria-label="筛选操作人"
+                allowClear
+                maxLength={254}
+                placeholder="完整邮箱"
+              />
+            </Form.Item>
+            <Form.Item label="开始日期" name="start">
+              <Input size="large" type="date" aria-label="开始日期" />
+            </Form.Item>
+            <Form.Item label="结束日期（含当天）" name="end">
+              <Input size="large" type="date" aria-label="结束日期" />
+            </Form.Item>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="primary" htmlType="submit" className="h-11 sm:h-8" loading={loading}>
+              查询
+            </Button>
+            <Button className="h-11 sm:h-8" onClick={clearFilters}>
+              清除筛选
+            </Button>
+          </div>
+        </Form>
+      )}
       {error && (
         <Alert
           className="mb-4"
@@ -219,18 +238,24 @@ export default function ActivityLog({ slug }: { slug?: string }) {
                       {actions[event.action] ?? event.action}
                       {event.status === 'succeeded' ? '成功' : '失败'}
                     </Tag>
-                    <strong className="text-sm break-all">
-                      {event.slug || event.fileName || '未指定项目'}
-                    </strong>
+                    {(event.slug || event.fileName || !actorId) && (
+                      <strong className="text-sm break-all">
+                        {event.slug || event.fileName || event.actor}
+                      </strong>
+                    )}
                     <time className="text-xs text-muted">
                       {new Date(event.createdAt).toLocaleString('zh-CN')}
                     </time>
                   </div>
                   <p className="mt-2 text-sm break-all">{event.message}</p>
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs break-all text-muted">
-                    <span>操作人：{event.actor || '未知'}</span>
+                    {!actorId && (event.slug || event.fileName) && (
+                      <span>操作人：{event.actor || '未知'}</span>
+                    )}
                     {event.tokenName && <span>部署 Token：{event.tokenName}</span>}
-                    <span>耗时：{(event.durationMs / 1000).toFixed(2)} 秒</span>
+                    {event.durationMs > 0 && (
+                      <span>耗时：{(event.durationMs / 1000).toFixed(2)} 秒</span>
+                    )}
                     {(event.action === 'upload' || event.action === 'update') && (
                       <>
                         <span>已接收：{formatBytes(event.archiveBytes)}</span>
@@ -245,12 +270,14 @@ export default function ActivityLog({ slug }: { slug?: string }) {
                   {event.fileName && (
                     <p className="mt-1 text-xs break-all text-muted">文件：{event.fileName}</p>
                   )}
-                  <div className="mt-2 text-xs break-all text-dim">
-                    请求编号：
-                    <Typography.Text copyable={{ text: event.id }} className="text-xs! text-dim!">
-                      {event.id}
-                    </Typography.Text>
-                  </div>
+                  {!actorId && (
+                    <div className="mt-2 text-xs break-all text-dim">
+                      请求编号：
+                      <Typography.Text copyable={{ text: event.id }} className="text-xs! text-dim!">
+                        {event.id}
+                      </Typography.Text>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -260,7 +287,8 @@ export default function ActivityLog({ slug }: { slug?: string }) {
             current={query.page}
             pageSize={query.pageSize}
             total={result.total}
-            showSizeChanger
+            hideOnSinglePage={!!actorId}
+            showSizeChanger={!actorId}
             pageSizeOptions={[20, 50, 100]}
             responsive
             onChange={(page, pageSize) =>
