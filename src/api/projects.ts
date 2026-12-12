@@ -18,9 +18,11 @@ export async function listProjects(signal?: AbortSignal) {
   return data.projects ?? []
 }
 
-// 删除项目以及后端关联的发布文件。
-export async function deleteProject(slug: string) {
-  await http.delete(`/api/projects/${encodeURIComponent(slug)}`)
+// 删除用户确认过的项目版本，避免旧页面误删随后更新或重建的项目。
+export async function deleteProject(project: Project) {
+  await http.delete(`/api/projects/${encodeURIComponent(project.slug)}`, {
+    headers: { 'If-Match': JSON.stringify(project.updatedAt) },
+  })
 }
 
 // 在原网址恢复上一版，并将操作前的当前版保留为新的上一版。

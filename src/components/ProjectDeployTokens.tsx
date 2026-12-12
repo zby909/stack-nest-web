@@ -13,6 +13,7 @@ export default function ProjectDeployTokens({
     <DeployTokens
       key={projectId}
       resource={slug}
+      projectId={projectId}
       actions={<ProjectAIDeploy slug={slug} projectId={projectId} />}
     />
   )

@@ -49,7 +49,7 @@ function validRecovery(value: unknown, userId: string): value is UploadRecovery 
     Number.isFinite(record.savedAt) &&
     !!target &&
     (target.kind === 'create' || target.kind === 'update') &&
-    ['name', 'description', 'slug', 'notes', 'expectedId', 'replaceDraftId'].every(
+    ['name', 'description', 'slug', 'projectId', 'notes', 'expectedId', 'replaceDraftId'].every(
       (key) =>
         target[key as keyof UploadTarget] === undefined ||
         typeof target[key as keyof UploadTarget] === 'string',
@@ -114,6 +114,8 @@ export function forgetRecovery(session: UploadSession) {
 
 // recoverTarget 从最新项目数据确认原更新任务仍可继续，防止过期页面改写新版本。
 export function recoverTarget(record: UploadRecovery, project: import('../types/project').Project) {
+  if (record.target.projectId && record.target.projectId !== project.id)
+    throw new Error('原项目已被删除，请放弃旧上传后重新选择文件。')
   const ownVersion = 'dep-' + record.id
   const alreadyStored =
     project.draft?.id === ownVersion ||

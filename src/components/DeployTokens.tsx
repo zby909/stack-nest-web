@@ -25,10 +25,12 @@ import type { ReactNode } from 'react'
 // DeployTokens 共用一次性凭据展示；应用凭据须明确确认正式部署权限。
 export default function DeployTokens({
   resource,
+  projectId,
   kind = 'project',
   actions,
 }: {
   resource: string
+  projectId?: string
   kind?: 'project' | 'app'
   actions?: ReactNode
 }) {
@@ -77,6 +79,7 @@ export default function DeployTokens({
         resource,
         {
           name: values.name,
+          projectId,
           expiresInDays: values.expiresInDays,
           canPublish: !isApp && !!values.canPublish,
         },

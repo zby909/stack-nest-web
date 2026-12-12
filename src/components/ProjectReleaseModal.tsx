@@ -70,6 +70,7 @@ export default function ProjectReleaseModal({
               preview: true,
               notes,
               slug: project.slug,
+              projectId: recovery ? recovery.record.target.projectId : project.id,
               expectedId: recovery?.record.target.expectedId ?? current?.id ?? '',
               ...(replaceDraftId ? { replaceDraftId } : {}),
             })

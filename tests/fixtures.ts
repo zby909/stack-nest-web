@@ -230,6 +230,8 @@ export const test = base.extend<{ api: MockAPI }>({
             return reply(project)
           }
           if (path === `/api/projects/${slug}` && method === 'DELETE') {
+            if (request.headers()['if-match'] !== JSON.stringify(project.updatedAt))
+              return reply({ error: '项目版本已发生变化，请刷新后重试' }, 409)
             state.projects.splice(index, 1)
             return route.fulfill({ status: 204 })
           }

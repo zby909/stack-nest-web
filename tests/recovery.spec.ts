@@ -161,6 +161,19 @@ test('恢复任务拒绝同名同大小的错误文件并允许重新选择', as
   expect(api.uploads.publishCount).toBe(1)
 })
 
+// 重建同名项目后即使版本字段相同，也不应继续原项目的上传。
+test('重建同名项目时拒绝恢复原上传', async ({ page, api }) => {
+  api.uploads.failOffset = 4 * 1024 ** 2
+  await page.goto('/projects')
+  await startUpdate(page)
+  api.projects[0].id = 'replacement'
+  await page.reload()
+  await page.getByRole('button', { name: '继续上次上传' }).click()
+  await expect(page.getByText(/原项目已被删除/)).toBeVisible()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+  expect(api.uploads.publishCount).toBe(0)
+})
+
 // 验证过期版本拒绝恢复，并通过页面确认后清理原分片和本机线索。
 test('项目版本变化时拒绝恢复，放弃需要确认', async ({ page, api }) => {
   api.uploads.failOffset = 4 * 1024 ** 2

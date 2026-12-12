@@ -40,7 +40,12 @@ test('项目部署 Token 默认仅预览且不持久保存明文', async ({ page
   await dialog.getByLabel('用途名称').fill('本机 AI')
   await dialog.getByRole('button', { name: /^创\s*建$/ }).click()
   await expect(dialog.getByRole('textbox', { name: '部署 Token' })).toHaveValue(secret)
-  expect(input).toEqual({ name: '本机 AI', expiresInDays: 30, canPublish: false })
+  expect(input).toEqual({
+    name: '本机 AI',
+    expiresInDays: 30,
+    canPublish: false,
+    projectId: original.id,
+  })
   await assertFits(page)
   const stored = await page.evaluate(() =>
     JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }),

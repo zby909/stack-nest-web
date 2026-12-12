@@ -225,7 +225,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
     setDeleting(true)
     setDeleteError('')
     try {
-      await deleteProject(deleteTarget.slug)
+      await deleteProject(deleteTarget)
       setDeleteTarget(null)
       if (projectRoute(window.location.pathname)?.slug === deleteTarget.slug) navigate('/projects')
       else if (listRead.current) await loadProjects()

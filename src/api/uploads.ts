@@ -12,6 +12,7 @@ export type UploadTarget = {
   name?: string
   description?: string
   slug?: string
+  projectId?: string
   expectedId?: string
 }
 export type UploadPhase =
@@ -151,6 +152,7 @@ export async function uploadProject(
     name: target.name?.trim() ?? '',
     description: target.description?.trim() ?? '',
     slug: target.slug ?? '',
+    ...(target.projectId ? { projectId: target.projectId } : {}),
     expectedId: target.expectedId ?? '',
     ...(target.replaceDraftId ? { replaceDraftId: target.replaceDraftId } : {}),
     fileName: file.name,

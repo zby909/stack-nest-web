@@ -30,6 +30,28 @@ test('空项目无需上传即可创建并进入部署 Token 设置', async ({ p
   await expect(row.getByRole('button', { name: '上传首版' })).toBeDisabled()
 })
 
+// 旧确认框不能删除已经更新的项目，刷新并重新确认后才能删除。
+test('删除静态项目以确认时的版本为准', async ({ page, api }) => {
+  await page.goto(`/projects/${original.slug}/settings`)
+  const open = page.getByRole('button', { name: '删除项目', exact: true })
+  const dialog = page.getByRole('dialog', { name: /删除项目/ })
+  const confirm = dialog.getByRole('button', { name: /^删\s*除$/ })
+  await open.click()
+  await expect(dialog).toBeVisible()
+  api.projects[0].updatedAt = '2026-12-01T00:00:00Z'
+  await confirm.click()
+  await expect(dialog.getByText(/项目版本已发生变化/)).toBeVisible()
+  expect(api.requests.find((r) => r.method === 'DELETE')?.match).toBe(
+    JSON.stringify(original.updatedAt),
+  )
+  expect(api.projects).toHaveLength(1)
+  await page.reload()
+  await open.click()
+  await confirm.click()
+  await expect(page).toHaveURL(/\/projects$/)
+  expect(api.projects).toHaveLength(0)
+})
+
 // 验证按两版合计排序、部分缺失排后以及搜索后刷新统计。
 test('空间统计、占用排序与刷新', async ({ page, api, hasTouch }) => {
   const small = structuredClone(original)
@@ -175,6 +197,7 @@ test('更新与回退刷新空间统计', async ({ page, api }) => {
   await expect(details.getByText('8.0 KiB · 4 个文件', { exact: true })).toBeVisible()
   expect(api.requests.find((request) => request.path === '/api/uploads')?.body).toMatchObject({
     expectedId: 'current-version',
+    projectId: original.id,
     kind: 'update',
   })
   api.uploadAllowed = false
