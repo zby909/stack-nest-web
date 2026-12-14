@@ -321,6 +321,7 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
 
           {isAdmin(user) ? (
             <StorageCard
+              showBreakdown={user.role === 'superadmin'}
               status={storageStatus}
               error={storageError}
               loading={storageLoading}

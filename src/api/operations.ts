@@ -5,6 +5,7 @@ import type {
   ActivityPage,
   ActivityQuery,
   BackupStatus,
+  StorageBreakdown,
   StorageStatus,
   SystemStatus,
 } from '../types/operations'
@@ -19,6 +20,11 @@ export async function runDiagnostics(signal?: AbortSignal) {
   return (
     await http.post<DiagnosticReport>('/api/system/diagnostics', null, { signal, timeout: 35_000 })
   ).data
+}
+
+// getStorageBreakdown 仅在超管打开明细时请求，避免轮询 Docker 镜像层。
+export async function getStorageBreakdown(signal: AbortSignal) {
+  return (await http.get<StorageBreakdown>('/api/system/storage', { signal, timeout: 30_000 })).data
 }
 
 // getStorage 查询磁盘状态和服务端的统一上传限制。

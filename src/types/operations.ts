@@ -1,5 +1,14 @@
 export type BuildInfo = { version: string; revision: string }
 
+export type StorageBreakdown = {
+  checkedAt: string
+  images?: { bytes: number; count: number; removable: number }
+  sites?: { bytes: number; count: number; versions: number }
+  backups?: { bytes: number; count: number }
+  databaseBytes?: number
+  uploadBytes?: number
+}
+
 export type DiagnosticReport = {
   checks: { name: string; status: 'pass' | 'warn' | 'fail'; message: string }[]
   failed: boolean

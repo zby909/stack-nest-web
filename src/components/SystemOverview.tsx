@@ -6,6 +6,7 @@ import type { SystemStatus } from '../types/operations'
 import BackupStatusCard from './BackupStatusCard'
 import PlatformDiagnostics from './PlatformDiagnostics'
 import PlatformVersion from './PlatformVersion'
+import StorageDetails from './StorageDetails'
 import type { AuthUser } from '../types/auth'
 import { usePolling } from '../lib/usePolling'
 
@@ -68,9 +69,12 @@ export default function SystemOverview({ user }: { user: AuthUser }) {
         <p className="text-xs text-dim">
           {updatedAt ? `最近更新：${updatedAt.toLocaleTimeString('zh-CN')}` : '正在读取服务器状态'}
         </p>
-        <Button className="h-11 sm:h-8" onClick={() => void loadSystem()} loading={loading}>
-          刷新
-        </Button>
+        <div className="flex gap-2">
+          {user.role === 'superadmin' && <StorageDetails />}
+          <Button className="h-11 sm:h-8" onClick={() => void loadSystem()} loading={loading}>
+            刷新
+          </Button>
+        </div>
       </div>
       {error && <Alert className="mb-4" type="warning" showIcon title={error} />}
       {!status && loading && (

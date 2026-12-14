@@ -60,7 +60,50 @@ test('管理员只能看版本，无法看到诊断入口', async ({ page, api }
     'https://github.com/zby909/stack-nest-server/blob/main/docs/deployment/OPERATIONS.md#升级',
   )
   await expect(page.getByRole('region', { name: '平台诊断' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '空间明细' })).toHaveCount(0)
   expect(api.requests.some((request) => request.path === '/api/system/diagnostics')).toBe(false)
+})
+
+// 两个入口都只在点击时统计，正确区分零用量、缺失和读取失败。
+test('超管查看空间明细并重试，部分数据缺失仍可读', async ({ page, api }) => {
+  api.role = 'superadmin'
+  let requests = 0
+  await page.route('**/api/system/storage', async (route) => {
+    requests++
+    if (requests === 2) return route.fulfill({ status: 409, json: { error: '已有分析正在运行' } })
+    return route.fulfill({
+      json: {
+        checkedAt: '2026-12-14T10:00:00Z',
+        images: { bytes: 3221225472, count: 8, removable: 2 },
+        sites: { bytes: 52428800, count: 8, versions: 13 },
+        backups: { bytes: 104857600, count: 14 },
+        uploadBytes: 0,
+      },
+    })
+  })
+  await page.goto('/projects')
+  const button = page.getByRole('button', { name: '空间明细' })
+  await expect(button).toBeVisible()
+  expect(requests).toBe(0)
+  await button.click()
+  const dialog = page.getByRole('dialog', { name: '空间明细' })
+  await expect(dialog.getByText('3.0 GiB', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('0 B', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('暂不可用', { exact: true })).toBeVisible()
+  await expect(dialog.locator('dt').first()).toHaveText('Docker 镜像')
+  await expect(dialog.getByText(/8 个项目，共 13 个版本/)).toBeVisible()
+  await assertFits(page)
+  const reload = dialog.getByRole('button', { name: '重新分析' })
+  await reload.click()
+  await expect(dialog.getByText('已有分析正在运行')).toBeVisible()
+  await reload.click()
+  await expect(dialog.getByText('3.0 GiB', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await expect(dialog).toHaveCount(0)
+  await page.goto('/system')
+  await button.click()
+  await expect(dialog.getByText('50.0 MiB', { exact: true })).toBeVisible()
+  expect(requests).toBe(4)
 })
 
 // 构建时前端版本固定，后端版本不一致可见，开发构建不误报警。

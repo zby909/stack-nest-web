@@ -83,7 +83,7 @@ export default function DockerImages({ onClose }: { onClose: () => void }) {
         </Button>
       </div>
       <p className="mb-4 text-sm leading-relaxed text-muted">
-        清理范围限于本实例新拉取且已无应用或容器引用的镜像。旧镜像与多重引用需要人工检查。单项大小包含共享层，实际释放空间以清理后的统计为准。
+        每个应用保留最近两版成功部署的不同镜像。更新成功后会尝试清理本实例拉取且已无引用的更早版本。镜像间可能共享数据，实际释放空间以清理后的统计为准。
       </p>
       {error && <Alert className="mb-3" showIcon type="error" title={error} />}
       {notice && <Alert className="mb-3" showIcon type="success" title={notice} />}
