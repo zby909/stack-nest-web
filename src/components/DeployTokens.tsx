@@ -27,13 +27,13 @@ export default function DeployTokens({
   resource,
   projectId,
   kind = 'project',
-  revokeOnly = false,
+  archive = false,
   actions,
 }: {
   resource: string
   projectId?: string
   kind?: 'project' | 'app'
-  revokeOnly?: boolean
+  archive?: boolean
   actions?: ReactNode
 }) {
   const isApp = kind === 'app'
@@ -142,48 +142,48 @@ export default function DeployTokens({
     <div className="border-t border-line pt-5">
       {modalContext}
       {messageContext}
-      {!revokeOnly && (
-        <>
-          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="text-sm font-medium">自动部署</h3>
-              <p className="mt-1 text-xs leading-relaxed text-muted">
-                {isApp
-                  ? '让 GitHub Actions 或本机 CLI 更新镜像版本。Token 可直接部署正式应用，仅限此应用，最多保留 10 个。'
-                  : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {actions}
-              <Button
-                className="h-11 sm:h-8"
-                disabled={loading || tokens.length >= 10}
-                onClick={() => {
-                  setError('')
-                  setOpen(true)
-                }}
-              >
-                创建部署 Token
-              </Button>
-            </div>
-          </div>
-          <p className="mb-4 text-xs text-muted">
-            <a
-              href={`https://github.com/zby909/stack-nest-server/blob/main/docs/usage/${isApp ? 'DOCKER_AUTOMATION' : 'AUTOMATION'}.md`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline"
-            >
-              查看命令行与 GitHub Actions 教程 ↗
-            </a>
-            <span>
-              {isApp
-                ? ' · 仅更新同一镜像仓库，沿用端口、环境变量、资源和数据目录。'
-                : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
-            </span>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium">自动部署</h3>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {archive
+              ? '本应用的镜像包 Token 可直接上传并正式部署。仅交给你信任的 AI 或脚本。'
+              : isApp
+                ? '让 GitHub Actions 或本机 CLI 更新镜像版本。Token 可直接部署正式应用，仅限此应用，最多保留 10 个。'
+                : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
           </p>
-        </>
-      )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {actions}
+          <Button
+            className="h-11 sm:h-8"
+            disabled={loading || tokens.length >= 10}
+            onClick={() => {
+              setError('')
+              setOpen(true)
+            }}
+          >
+            创建部署 Token
+          </Button>
+        </div>
+      </div>
+      <p className="mb-4 text-xs text-muted">
+        <a
+          href={`https://github.com/zby909/stack-nest-server/blob/main/docs/usage/${isApp ? 'DOCKER_AUTOMATION' : 'AUTOMATION'}.md`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+        >
+          查看命令行与 GitHub Actions 教程 ↗
+        </a>
+        <span>
+          {archive
+            ? ' · 使用 CLI v1.5.0 或更新版本，上传 docker save 导出的 .tar。'
+            : isApp
+              ? ' · 仅更新同一镜像仓库，沿用端口、环境变量、资源和数据目录。'
+              : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
+        </span>
+      </p>
       {error && !open && (
         <Alert
           type="error"
@@ -203,7 +203,16 @@ export default function DeployTokens({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium break-all">{token.name}</span>
-                  <Tag>{isApp ? '更新镜像' : token.canPublish ? '预览 + 正式发布' : '仅预览'}</Tag>
+                  <Tag>
+                    {isApp
+                      ? token.canUploadImage
+                        ? '镜像包'
+                        : '更新镜像'
+                      : token.canPublish
+                        ? '预览 + 正式发布'
+                        : '仅预览'}
+                  </Tag>
+                  {isApp && !!token.canUploadImage !== archive && <Tag>与当前镜像来源不匹配</Tag>}
                   {Date.parse(token.expiresAt) <= checkedAt && <Tag color="default">已过期</Tag>}
                 </div>
                 <p className="mt-2 text-xs break-all text-muted">
@@ -311,9 +320,11 @@ export default function DeployTokens({
               </Form.Item>
             )}
             <p className="mb-4 text-xs leading-relaxed text-muted">
-              {isApp
-                ? '持有者可以更换此应用的镜像版本，执行真实程序并访问应用数据。仅交给你信任的部署流程。'
-                : '默认只能上传预览。勾选后脚本可通过单独的发布命令更新正式站点，无需再登录后台确认。'}
+              {archive
+                ? '持有者可上传本地镜像，在此应用内运行程序并访问应用数据。仅交给你信任的部署流程。'
+                : isApp
+                  ? '持有者可以更换此应用的镜像版本，执行真实程序并访问应用数据。仅交给你信任的部署流程。'
+                  : '默认只能上传预览。勾选后脚本可通过单独的发布命令更新正式站点，无需再登录后台确认。'}
             </p>
             {error && <Alert className="mb-4" type="error" showIcon title={error} />}
             <Button type="primary" htmlType="submit" loading={creating}>

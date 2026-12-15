@@ -15,7 +15,15 @@ test('应用自动部署明确授权，一次性展示凭据并支持撤销与�
     if (path === `/api/apps/${appId}`) {
       return route.fulfill({
         json: {
-          app: { id: appId, name: 'CI 示例应用', slug: 'demo', generation: 1, status: 'ready' },
+          app: {
+            id: appId,
+            name: 'CI 示例应用',
+            slug: 'demo',
+            image: 'example/demo:v1',
+            port: 3000,
+            generation: 1,
+            status: 'ready',
+          },
           available: true,
           limits: { maxApps: 3, totalMemoryMiB: 768 },
         },

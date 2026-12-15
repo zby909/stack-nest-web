@@ -14,7 +14,7 @@ export type ContainerApp = {
   envKeys: string[]
   hasRegistry: boolean
   generation: number
-  status: 'pending' | 'deploying' | 'ready' | 'stopped' | 'error'
+  status: 'empty' | 'pending' | 'deploying' | 'ready' | 'stopped' | 'error'
   action?: string
   error?: string
   canceled?: boolean
@@ -74,6 +74,7 @@ export type AppList = {
   limits: { maxApps: number; totalMemoryMiB: number; maxMemoryMiB: number }
 }
 export type AppInput = {
+  empty?: boolean
   name: string
   slug?: string
   image: string

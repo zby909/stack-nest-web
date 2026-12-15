@@ -7,12 +7,13 @@ const releasesURL = 'https://github.com/zby909/stack-nest-server/releases'
 
 type DeploymentTarget =
   | { kind?: 'project'; slug: string; projectId: string }
-  | { kind: 'app'; slug: string; appId: string }
+  | { kind: 'app'; slug: string; appId: string; local?: boolean }
 
 // ProjectAIDeploy 按资源种类提供通用 Skill 下载和明确部署说明，不接触 Token 原文。
 export default function ProjectAIDeploy(target: DeploymentTarget) {
   const { slug } = target
   const isApp = target.kind === 'app'
+  const local = isApp && target.local
   const [open, setOpen] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -22,7 +23,15 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
   useEffect(() => () => controller.current?.abort(), [])
   const instructions =
     target.kind === 'app'
-      ? `使用 stacknest-deploy Skill 更新我指定的 Docker 镜像，等待部署结果并返回应用链接。
+      ? local
+        ? `使用 stacknest-deploy Skill，先用 app status 核对应用 ID、端口和健康检查。将本地项目构建为 Linux amd64 镜像，用 docker save 导出单个 .tar，通过 app deploy --file 上传并正式部署，无需推送仓库。等待健康检查通过后返回链接。
+
+后台：${window.location.origin}
+应用：${slug}
+应用 ID：${target.appId}
+
+使用镜像包 Token 文件，不输出凭据，不把凭据打进镜像。沿用后台配置，目标不符或代次冲突时停止。`
+        : `使用 stacknest-deploy Skill 更新我指定的 Docker 镜像，等待部署结果并返回应用链接。
 
 后台：${window.location.origin}
 应用：${slug}
@@ -128,7 +137,9 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
             </div>
             <p className="leading-relaxed text-muted">
               将 Skill 解压到 AI 工具的 Skill 目录并重新加载。CLI 可让 AI 协助安装；已配置可跳过。
-              {isApp && ' Docker 需要 CLI v1.0.0-rc.10 或更新版本。'}
+              {local
+                ? ' 镜像包需要 CLI v1.5.0 或更新版本。'
+                : isApp && ' Docker 需要 CLI v1.0.0-rc.10 或更新版本。'}
             </p>
             {downloadError && (
               <Alert className="mt-2" type="error" showIcon title={downloadError} />
@@ -137,9 +148,11 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
           <li>
             <p className="mb-2 font-medium">3. 复制给 AI</p>
             <p className="mb-2 leading-relaxed text-muted">
-              {isApp
-                ? '粘贴以下说明，再告诉 AI 已推送的新镜像地址。'
-                : '粘贴以下说明，再告诉 AI 要上传哪个文件，例如「旅行攻略.html」。'}
+              {local
+                ? '粘贴以下说明，再告诉 AI 本地项目所在目录。'
+                : isApp
+                  ? '粘贴以下说明，再告诉 AI 已推送的新镜像地址。'
+                  : '粘贴以下说明，再告诉 AI 要上传哪个文件，例如「旅行攻略.html」。'}
             </p>
             <Input.TextArea
               aria-label="AI 部署说明"

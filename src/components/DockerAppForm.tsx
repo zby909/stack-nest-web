@@ -33,16 +33,18 @@ type Values = Omit<AppInput, 'env' | 'envPatch' | 'registry'> & {
 // DockerAppForm 每次打开都重新创建，关闭时销毁未提交的敏感值。
 export default function DockerAppForm({
   userId,
+  empty = false,
   target,
   maxMemoryMiB,
   onClose,
   onSaved,
 }: {
   userId: string
+  empty?: boolean
   target: AppView | null
   maxMemoryMiB: number
   onClose: () => void
-  onSaved: () => void
+  onSaved: (id: string) => void
 }) {
   const [form] = Form.useForm<Values>()
   const [saving, setSaving] = useState(false)
@@ -51,7 +53,7 @@ export default function DockerAppForm({
   const app = target?.app
   const isArchive = app?.image.startsWith('upload://')
   const reuse = isArchive && app?.imageId
-  const [fromFile, setFromFile] = useState(!!isArchive)
+  const [fromFile, setFromFile] = useState(!empty && (!!isArchive || app?.status === 'empty'))
   const [file, setFile] = useState<File>()
   const [progress, setProgress] = useState<UploadProgress>()
   const [session, setSession] = useState<UploadSession>()
@@ -112,7 +114,8 @@ export default function DockerAppForm({
         throw new Error('请同时填写仓库用户名与密码 / 令牌。')
       const input: AppInput = {
         ...fields,
-        image: fromFile ? (reuse && !file ? app.image : '') : fields.image,
+        empty: empty || undefined,
+        image: empty ? '' : fromFile ? (reuse && !file ? app.image : '') : fields.image,
         slug: app?.slug ?? fields.slug,
         dataPath: fields.dataPath ?? '',
         healthPath: fields.healthPath ?? '',
@@ -146,9 +149,9 @@ export default function DockerAppForm({
         }
       }
       task.signal.throwIfAborted()
-      await saveApp(input, app?.id)
+      const saved = await saveApp(input, app?.id)
       if (uploaded) await clearImageUpload(uploaded)
-      onSaved()
+      onSaved(saved.app.id)
       onClose()
     } catch (failure) {
       if (task.signal.aborted) {
@@ -166,8 +169,26 @@ export default function DockerAppForm({
   return (
     <Modal
       open
-      title={app ? '更新 Docker 应用' : '部署 Docker 应用'}
-      okText={fromFile && session && !saving ? '继续上传' : app ? '提交更新' : '开始部署'}
+      title={
+        empty
+          ? app
+            ? '配置空应用'
+            : '创建空应用'
+          : app && app.status !== 'empty'
+            ? '更新 Docker 应用'
+            : '部署 Docker 应用'
+      }
+      okText={
+        empty
+          ? app
+            ? '保存配置'
+            : '创建并配置自动部署'
+          : fromFile && session && !saving
+            ? '继续上传'
+            : app && app.status !== 'empty'
+              ? '提交更新'
+              : '开始部署'
+      }
       cancelText={pausable ? '暂停上传' : '取消'}
       cancelButtonProps={{ disabled: saving && !pausable }}
       okButtonProps={{ loading: saving }}
@@ -181,7 +202,11 @@ export default function DockerAppForm({
       keyboard={!saving}
       destroyOnHidden
     >
-      <p className="mb-4 text-sm text-muted">支持 Linux amd64 镜像。提交成功后，部署在后台继续。</p>
+      <p className="mb-4 text-sm text-muted">
+        {empty
+          ? '先预留域名、应用名额和内存额度。首次部署前不启动容器，可提前创建 Token 交给 AI 上传镜像包。'
+          : '支持 Linux amd64 镜像。提交成功后，部署在后台继续。'}
+      </p>
       {error && (
         <div ref={feedback}>
           <Alert type="error" showIcon title={error} className="mb-4" />
@@ -231,95 +256,102 @@ export default function DockerAppForm({
             placeholder="my-app"
           />
         </Form.Item>
-        <Form.Item label="镜像来源">
-          <Radio.Group
-            value={fromFile}
-            disabled={saving || !!session}
-            onChange={(event) => {
-              setFromFile(event.target.value === true)
-              setError('')
-              setProgress(undefined)
-            }}
-          >
-            <Radio.Button value={false}>从仓库拉取</Radio.Button>
-            <Radio.Button value={true}>上传镜像包</Radio.Button>
-          </Radio.Group>
-        </Form.Item>
-        {fromFile ? (
-          <div className="mb-5 min-w-0 text-sm">
-            {!file && reuse && (
-              <p className="mb-2 break-all">
-                当前{imageLabel(app.image)}。不选新文件将沿用当前镜像。
-              </p>
-            )}
-            {file ? (
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-subtle p-3">
-                <span className="min-w-0 break-all">
-                  {file.name} · {formatBytes(file.size)}
-                </span>
-                <Button size="small" onClick={() => void resetFile()}>
-                  {session ? '放弃上传' : '移除'}
-                </Button>
-              </div>
-            ) : (
-              <Upload.Dragger
-                accept=".tar"
-                multiple={false}
-                showUploadList={false}
-                beforeUpload={(picked) => {
-                  if (
-                    !/\.tar$/i.test(picked.name) ||
-                    picked.size === 0 ||
-                    picked.size > 2 * 1024 ** 3
-                  ) {
-                    setError('请选择非空的 .tar 文件，最大 2 GiB')
-                  } else {
-                    setFile(picked)
-                    setError('')
-                  }
-                  return false
+        {!empty && (
+          <>
+            <Form.Item label="镜像来源">
+              <Radio.Group
+                value={fromFile}
+                disabled={saving || !!session}
+                onChange={(event) => {
+                  setFromFile(event.target.value === true)
+                  setError('')
+                  setProgress(undefined)
                 }}
               >
-                <p className="px-2 py-1">
-                  {reuse ? '选择新镜像包（可选）' : '选择或拖入 .tar 镜像包'}
-                </p>
-              </Upload.Dragger>
-            )}
-            {progress && (
-              <div ref={feedback} className="mt-2" role="status">
-                {progress.phase === 'hashing'
-                  ? '正在计算校验值'
-                  : progress.phase === 'retrying'
-                    ? '网络不稳定，正在重试'
-                    : progress.phase === 'paused'
-                      ? '已暂停'
-                      : progress.phase === 'publishing'
-                        ? '正在校验镜像包并提交部署'
-                        : '正在上传镜像包'}
-                <Progress
-                  size="small"
-                  percent={progress.percent}
-                  status={saving ? 'active' : 'normal'}
-                />
+                <Radio.Button value={false}>从仓库拉取</Radio.Button>
+                <Radio.Button value={true}>上传镜像包</Radio.Button>
+              </Radio.Group>
+            </Form.Item>
+            {fromFile ? (
+              <div className="mb-5 min-w-0 text-sm">
+                {!file && reuse && (
+                  <p className="mb-2 break-all">
+                    当前{imageLabel(app.image)}。不选新文件将沿用当前镜像。
+                  </p>
+                )}
+                {file ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-subtle p-3">
+                    <span className="min-w-0 break-all">
+                      {file.name} · {formatBytes(file.size)}
+                    </span>
+                    <Button size="small" onClick={() => void resetFile()}>
+                      {session ? '放弃上传' : '移除'}
+                    </Button>
+                  </div>
+                ) : (
+                  <Upload.Dragger
+                    accept=".tar"
+                    multiple={false}
+                    showUploadList={false}
+                    beforeUpload={(picked) => {
+                      if (
+                        !/\.tar$/i.test(picked.name) ||
+                        picked.size === 0 ||
+                        picked.size > 2 * 1024 ** 3
+                      ) {
+                        setError('请选择非空的 .tar 文件，最大 2 GiB')
+                      } else {
+                        setFile(picked)
+                        setError('')
+                      }
+                      return false
+                    }}
+                  >
+                    <p className="px-2 py-1">
+                      {reuse ? '选择新镜像包（可选）' : '选择或拖入 .tar 镜像包'}
+                    </p>
+                  </Upload.Dragger>
+                )}
+                {progress && (
+                  <div ref={feedback} className="mt-2" role="status">
+                    {progress.phase === 'hashing'
+                      ? '正在计算校验值'
+                      : progress.phase === 'retrying'
+                        ? '网络不稳定，正在重试'
+                        : progress.phase === 'paused'
+                          ? '已暂停'
+                          : progress.phase === 'publishing'
+                            ? '正在校验镜像包并提交部署'
+                            : '正在上传镜像包'}
+                    <Progress
+                      size="small"
+                      percent={progress.percent}
+                      status={saving ? 'active' : 'normal'}
+                    />
+                  </div>
+                )}
+                <div className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
+                  <p>
+                    用 <code className="break-all">docker save -o app.tar app:v1</code>{' '}
+                    导出单个镜像。文件和解压后的镜像均不超过 2 GiB。
+                  </p>
+                  <p>上传期间请保持页面打开。中断后 24 小时内可用相同标识重选原文件续传。</p>
+                  {app?.hasRegistry && <p>切换到镜像包将清除已保存的仓库凭据。</p>}
+                </div>
               </div>
+            ) : (
+              <Form.Item
+                name="image"
+                label="镜像地址"
+                rules={[
+                  { required: true, whitespace: true, message: '请输入镜像地址' },
+                  { max: 256 },
+                ]}
+              >
+                <Input autoComplete="off" placeholder="docker.io/用户名/应用:版本" />
+              </Form.Item>
             )}
-            <div className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
-              <p>
-                用 <code className="break-all">docker save -o app.tar app:v1</code>{' '}
-                导出单个镜像。文件和解压后的镜像均不超过 2 GiB。
-              </p>
-              <p>上传期间请保持页面打开。中断后 24 小时内可用相同标识重选原文件续传。</p>
-              {app?.hasRegistry && <p>切换到镜像包将清除已保存的仓库凭据。</p>}
-            </div>
-          </div>
-        ) : (
-          <Form.Item
-            name="image"
-            label="镜像地址"
-            rules={[{ required: true, whitespace: true, message: '请输入镜像地址' }, { max: 256 }]}
-          >
-            <Input autoComplete="off" placeholder="docker.io/用户名/应用:版本" />
-          </Form.Item>
+          </>
         )}
         <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-3">
           <Form.Item name="port" label="容器端口" rules={[{ required: true }]}>
@@ -405,7 +437,7 @@ export default function DockerAppForm({
                 </Form.Item>
               ),
             },
-            ...(fromFile
+            ...(fromFile || empty
               ? []
               : [
                   {

@@ -24,6 +24,7 @@ const DockerImages = lazy(() => import('./DockerImages'))
 const DockerAppHistory = lazy(() => import('./DockerAppHistory'))
 
 const phase = {
+  empty: '待首次部署',
   pending: '等待执行',
   deploying: '正在执行',
   ready: '已部署',
@@ -52,7 +53,7 @@ export default function DockerApps({
   const [loading, setLoading] = useState(true)
   const [revision, setRevision] = useState(0)
   const [query, setQuery] = useState('')
-  const [editor, setEditor] = useState<{ target: AppView | null } | null>(null)
+  const [editor, setEditor] = useState<{ target: AppView | null; empty?: boolean } | null>(null)
   const [logs, setLogs] = useState<{ view: AppView; kind: 'runtime' | 'deployment' } | null>(null)
   const [deleting, setDeleting] = useState<AppView | null>(null)
   const [cancelling, setCancelling] = useState<AppView | null>(null)
@@ -199,6 +200,9 @@ export default function DockerApps({
             <Button onClick={() => void refresh()} loading={loading}>
               刷新
             </Button>
+            <Button disabled={!result} onClick={() => setEditor({ target: null, empty: true })}>
+              创建空应用
+            </Button>
             <Button
               type="primary"
               className="flex-1 sm:flex-none"
@@ -240,6 +244,7 @@ export default function DockerApps({
         <div className="grid gap-4">
           {views.map((view) => {
             const { app, runtime } = view
+            const empty = app.status === 'empty'
             const pending = app.status === 'pending' || app.status === 'deploying'
             const running = runtime?.state === 'running'
             const disabled = pending || busyIds.has(app.id) || !result?.available
@@ -276,7 +281,7 @@ export default function DockerApps({
                       }
                       title={detail ? undefined : imageLabel(app.image)}
                     >
-                      {app.slug} · {imageLabel(app.image)}
+                      {app.slug} · {empty ? '尚未部署镜像' : imageLabel(app.image)}
                     </p>
                     {isAdmin(user) && (
                       <p className="mt-1 text-xs break-all text-dim">所属：{app.ownerEmail}</p>
@@ -313,11 +318,15 @@ export default function DockerApps({
                     <span className="break-all">数据目录：{app.dataPath || '未启用'}</span>
                   </div>
                 )}
-                <DockerAppProgress view={view} />
-                <DockerAppRuntime view={view} compact={!detail} />
-                {detail && <DockerAppDisk view={view} />}
-                {detail && <AppDataExport id={app.id} path={app.dataPath} />}
-                {detail && <TrafficSummary kind="apps" id={app.id} />}
+                {!empty && (
+                  <>
+                    <DockerAppProgress view={view} />
+                    <DockerAppRuntime view={view} compact={!detail} />
+                    {detail && <DockerAppDisk view={view} />}
+                    {detail && <AppDataExport id={app.id} path={app.dataPath} />}
+                    {detail && <TrafficSummary kind="apps" id={app.id} />}
+                  </>
+                )}
                 {detail && (
                   <dl className="mb-4 grid gap-2 rounded-lg bg-subtle p-3 text-xs sm:grid-cols-2">
                     <div>
@@ -383,86 +392,121 @@ export default function DockerApps({
                       </Button>
                     </Tooltip>
                   )}
-                  <Button
-                    className="h-11 sm:h-8"
-                    href={app.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    disabled={!running}
-                  >
-                    打开应用 ↗
-                  </Button>
-                  {app.error && !app.canceled && (
-                    <Button
-                      className="h-11 sm:h-8"
-                      onClick={() => setLogs({ view, kind: 'deployment' })}
-                    >
-                      失败详情
-                    </Button>
+                  {empty ? (
+                    <>
+                      <Button
+                        className="h-11 sm:h-8"
+                        type="primary"
+                        onClick={() => navigate('/apps/' + app.id + '/automation')}
+                      >
+                        自动部署
+                      </Button>
+                      <Button
+                        className="h-11 sm:h-8"
+                        onClick={() => setEditor({ target: view })}
+                        disabled={disabled}
+                      >
+                        部署镜像
+                      </Button>
+                      <Button
+                        className="h-11 sm:h-8"
+                        onClick={() => setEditor({ target: view, empty: true })}
+                      >
+                        修改配置
+                      </Button>
+                      <Button
+                        className="h-11 sm:h-8"
+                        disabled={disabled}
+                        danger
+                        onClick={() => setDeleting(view)}
+                      >
+                        删除应用
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        className="h-11 sm:h-8"
+                        href={app.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        disabled={!running}
+                      >
+                        打开应用 ↗
+                      </Button>
+                      {app.error && !app.canceled && (
+                        <Button
+                          className="h-11 sm:h-8"
+                          onClick={() => setLogs({ view, kind: 'deployment' })}
+                        >
+                          失败详情
+                        </Button>
+                      )}
+                      <Button
+                        className="h-11 sm:h-8"
+                        onClick={() => setEditor({ target: view })}
+                        disabled={disabled}
+                      >
+                        更新
+                      </Button>
+                      <Dropdown
+                        trigger={['click']}
+                        menu={{
+                          items: [
+                            {
+                              key: 'logs',
+                              label: '运行日志',
+                              disabled: !runtime?.containerId,
+                              onClick: () => setLogs({ view, kind: 'runtime' }),
+                            },
+                            {
+                              key: 'history',
+                              label: '部署记录',
+                              onClick: () => setHistory(view),
+                            },
+                            ...(!detail
+                              ? [
+                                  {
+                                    key: 'automation',
+                                    label: '自动部署',
+                                    onClick: () => navigate('/apps/' + app.id + '/automation'),
+                                  },
+                                ]
+                              : []),
+                            { type: 'divider' },
+                            {
+                              key: 'start-stop',
+                              label: running ? '停止' : '启动',
+                              disabled,
+                              onClick: () => void act(view, running ? 'stop' : 'start'),
+                            },
+                            {
+                              key: 'restart',
+                              label: '重启',
+                              disabled: disabled || !running,
+                              onClick: () => void act(view, 'restart'),
+                            },
+                            {
+                              key: 'delete',
+                              label: '删除应用',
+                              disabled,
+                              danger: true,
+                              onClick: () => setDeleting(view),
+                            },
+                          ],
+                        }}
+                        popupRender={(menu) => (
+                          <div className="[&_.ant-dropdown-menu-item]:min-h-11 sm:[&_.ant-dropdown-menu-item]:min-h-9">
+                            {menu}
+                          </div>
+                        )}
+                      >
+                        <Button className="h-11 sm:h-8" aria-label={'更多操作：' + app.name}>
+                          更多 ▾
+                        </Button>
+                      </Dropdown>
+                    </>
                   )}
-                  <Button
-                    className="h-11 sm:h-8"
-                    onClick={() => setEditor({ target: view })}
-                    disabled={disabled}
-                  >
-                    更新
-                  </Button>
-                  <Dropdown
-                    trigger={['click']}
-                    menu={{
-                      items: [
-                        {
-                          key: 'logs',
-                          label: '运行日志',
-                          disabled: !runtime?.containerId,
-                          onClick: () => setLogs({ view, kind: 'runtime' }),
-                        },
-                        {
-                          key: 'history',
-                          label: '部署记录',
-                          onClick: () => setHistory(view),
-                        },
-                        ...(!detail
-                          ? [
-                              {
-                                key: 'automation',
-                                label: '自动部署',
-                                onClick: () => navigate('/apps/' + app.id + '/automation'),
-                              },
-                            ]
-                          : []),
-                        { type: 'divider' },
-                        {
-                          key: 'start-stop',
-                          label: running ? '停止' : '启动',
-                          disabled,
-                          onClick: () => void act(view, running ? 'stop' : 'start'),
-                        },
-                        {
-                          key: 'restart',
-                          label: '重启',
-                          disabled: disabled || !running,
-                          onClick: () => void act(view, 'restart'),
-                        },
-                        {
-                          key: 'delete',
-                          label: '删除应用',
-                          disabled,
-                          danger: true,
-                          onClick: () => setDeleting(view),
-                        },
-                      ],
-                    }}
-                    popupRender={(menu) => (
-                      <div className="[&_.ant-dropdown-menu-item]:min-h-11 sm:[&_.ant-dropdown-menu-item]:min-h-9">
-                        {menu}
-                      </div>
-                    )}
-                  >
-                    <Button className="h-11 sm:h-8" aria-label={'更多操作：' + app.name}>
-                      更多 ▾
-                    </Button>
-                  </Dropdown>
                 </div>
               </article>
             )
@@ -493,10 +537,14 @@ export default function DockerApps({
       {editor && result && (
         <DockerAppForm
           userId={user.id}
+          empty={editor.empty}
           target={editor.target}
           maxMemoryMiB={result.limits.maxMemoryMiB}
           onClose={() => setEditor(null)}
-          onSaved={() => setRevision((value) => value + 1)}
+          onSaved={(id) => {
+            if (editor.empty && !editor.target) navigate('/apps/' + id + '/automation')
+            else setRevision((value) => value + 1)
+          }}
         />
       )}
       {logs && <DockerAppLogs target={logs.view} kind={logs.kind} onClose={() => setLogs(null)} />}

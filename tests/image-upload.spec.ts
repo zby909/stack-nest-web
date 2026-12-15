@@ -129,3 +129,42 @@ test('上传镜像包支持暂停续传，更新配置无需重传', async ({ pa
   expect(id).not.toEqual(first)
   expect(writes[2]).toMatchObject({ image: '', imageUploadId: id, generation: 2, slug: 'example' })
 })
+
+// 创建阶段仅保存配置，不发起镜像上传；直接带到绑定空应用的 Token 和 AI 说明。
+test('空 Docker 应用无需镜像即可交给 AI 部署', async ({ page, hasTouch }) => {
+  const id = '3f79dbf6-649b-4445-b0c3-a20f468720ff'
+  const limits = { maxApps: 3, totalMemoryMiB: 2048, maxMemoryMiB: 1024 }
+  const writes: AppInput[] = []
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: { ...admin, role: 'user' } })
+    if (path === '/api/apps' && request.method() === 'GET')
+      return route.fulfill({ json: { limits, available: true, apps: [] } })
+    if (path === '/api/apps/' + id + '/deploy-tokens')
+      return route.fulfill({ json: { tokens: [] } })
+    if (request.method() !== 'GET') writes.push(request.postDataJSON() as AppInput)
+    return route.fulfill({
+      json: {
+        limits,
+        available: true,
+        app: { ...writes[0], image: '', id, status: 'empty', envKeys: [], generation: 1 },
+      },
+    })
+  })
+  await page.goto('/apps')
+  await activateControl(page.getByRole('button', { name: '创建空应用' }), hasTouch)
+  const dialog = page.getByRole('dialog')
+  await waitForDialog(dialog)
+  await expect(dialog.getByLabel('镜像地址')).toHaveCount(0)
+  await dialog.getByLabel('应用名称', { exact: true }).fill('One')
+  await dialog.getByLabel('应用标识', { exact: true }).fill('one')
+  await activateControl(dialog.getByRole('button', { name: '创建并配置自动部署' }), hasTouch)
+  await expect(page).toHaveURL(new RegExp('/apps/' + id + '/automation$'))
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ image: '', empty: true, port: 3000 })
+  await expect(page.getByRole('button', { name: '创建部署 Token' })).toBeEnabled()
+  await activateControl(page.getByRole('button', { name: '交给 AI 部署' }), hasTouch)
+  await expect(page.getByLabel('AI 部署说明')).toHaveValue(/docker save.*app deploy --file/)
+  await expect(page.getByLabel('AI 部署说明')).toHaveValue(new RegExp(id))
+})

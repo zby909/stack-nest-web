@@ -4,7 +4,7 @@ import ProjectAIDeploy from './ProjectAIDeploy'
 
 // DockerAppAutomation 将应用级授权与最短使用说明放在可直接打开的详情页。
 export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
-  const local = app.image.startsWith('upload://')
+  const local = app.status === 'empty' || app.image.startsWith('upload://')
   return (
     <section
       className="min-w-0 rounded-xl border border-line bg-panel p-4 sm:p-5"
@@ -13,7 +13,8 @@ export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
       <h2 className="mb-3 text-base font-semibold break-all">{app.name} · 自动部署</h2>
       {local ? (
         <p className="mb-3 text-sm leading-relaxed text-muted">
-          当前使用上传的镜像包。请在「更新」中上传新包，切换到镜像仓库后可使用 CLI 自动部署。
+          在下方创建镜像包 Token，把私有文件路径和部署说明交给 AI。应用需监听 0.0.0.0:{app.port}。
+          {app.healthPath && '健康检查路径为 ' + app.healthPath + '。'}
         </p>
       ) : (
         <>
@@ -29,11 +30,16 @@ export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
           </p>
         </>
       )}
+      {local && (
+        <pre className="mb-3 overflow-x-auto rounded-lg bg-subtle p-3 text-xs">
+          <code>{'docker save -o app.tar app:v1\nstacknest-deploy app deploy --file app.tar'}</code>
+        </pre>
+      )}
       <DeployTokens
-        revokeOnly={local}
+        archive={local}
         resource={app.id}
         kind="app"
-        actions={local ? undefined : <ProjectAIDeploy kind="app" appId={app.id} slug={app.slug} />}
+        actions={<ProjectAIDeploy kind="app" appId={app.id} slug={app.slug} local={local} />}
       />
     </section>
   )
