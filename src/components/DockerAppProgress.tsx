@@ -6,6 +6,7 @@ const stages: Record<string, string> = {
   queued: '任务已排队',
   preparing: '检查部署条件',
   pulling: '拉取镜像',
+  importing: '导入镜像',
   verifying: '校验镜像',
   creating: '创建容器',
   stopping: '停止旧容器',
@@ -56,7 +57,7 @@ export default function DockerAppProgress({ view }: { view: AppView }) {
         <p className="mt-2 text-xs text-muted">
           {current?.stage === 'cancelling'
             ? '正在结束本次部署，完成后可修改配置。'
-            : '任务在服务器执行，关闭页面后继续。镜像下载量不代表整个部署的完成比例。'}
+            : '任务在服务器执行，关闭页面后继续。'}
         </p>
       )}
     </div>

@@ -1,5 +1,10 @@
 import axios from 'axios'
 
+// imageLabel 仅展示镜像包的原文件名，内部编号留给服务端。
+export function imageLabel(image: string) {
+  return image.startsWith('upload://') ? '镜像包 · ' + image.split('/').pop() : image
+}
+
 // formatBytes 使用与后端限制一致的二进制单位展示大小。
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Modal, Spin, Tag } from 'antd'
 import { appHistory } from '../api/appMaintenance'
 import type { AppDeployment } from '../types/appMaintenance'
-import { getErrorMessage } from '../lib/format'
+import { getErrorMessage, imageLabel } from '../lib/format'
 
 const states = {
   pending: { label: '等待执行', color: 'default' },
@@ -73,7 +73,7 @@ export default function DockerAppHistory({
                 {new Date(item.queuedAt).toLocaleString('zh-CN')}
               </span>
             </div>
-            <p className="mt-2 break-all">{item.image}</p>
+            <p className="mt-2 break-all">{imageLabel(item.image)}</p>
             {item.imageId && <p className="mt-1 text-xs break-all text-dim">{item.imageId}</p>}
             <p className="mt-2 text-xs break-words text-muted">
               {item.actorEmail} · {item.source === 'automation' ? '自动部署' : '管理后台'}

@@ -77,6 +77,7 @@ export type AppInput = {
   name: string
   slug?: string
   image: string
+  imageUploadId?: string
   port: number
   memoryMiB: number
   cpus: number

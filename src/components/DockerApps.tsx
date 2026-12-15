@@ -1,7 +1,7 @@
 import { lazy, useCallback, useState } from 'react'
 import { Alert, Button, Dropdown, Empty, Input, Modal, Spin, Tag, Tooltip } from 'antd'
 import { getApp, listApps, operateApp } from '../api/apps'
-import { getErrorMessage } from '../lib/format'
+import { getErrorMessage, imageLabel } from '../lib/format'
 import type { AppAction, AppList, AppView } from '../types/app'
 import { isAdmin } from '../lib/permissions'
 import type { AuthUser } from '../types/auth'
@@ -274,9 +274,9 @@ export default function DockerApps({
                       className={
                         detail ? 'text-xs break-all text-muted' : 'truncate text-xs text-muted'
                       }
-                      title={detail ? undefined : app.image}
+                      title={detail ? undefined : imageLabel(app.image)}
                     >
-                      {app.slug} · {app.image}
+                      {app.slug} · {imageLabel(app.image)}
                     </p>
                     {isAdmin(user) && (
                       <p className="mt-1 text-xs break-all text-dim">所属：{app.ownerEmail}</p>
@@ -492,6 +492,7 @@ export default function DockerApps({
       )}
       {editor && result && (
         <DockerAppForm
+          userId={user.id}
           target={editor.target}
           maxMemoryMiB={result.limits.maxMemoryMiB}
           onClose={() => setEditor(null)}

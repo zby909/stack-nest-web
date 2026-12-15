@@ -27,11 +27,13 @@ export default function DeployTokens({
   resource,
   projectId,
   kind = 'project',
+  revokeOnly = false,
   actions,
 }: {
   resource: string
   projectId?: string
   kind?: 'project' | 'app'
+  revokeOnly?: boolean
   actions?: ReactNode
 }) {
   const isApp = kind === 'app'
@@ -140,44 +142,48 @@ export default function DeployTokens({
     <div className="border-t border-line pt-5">
       {modalContext}
       {messageContext}
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium">自动部署</h3>
-          <p className="mt-1 text-xs leading-relaxed text-muted">
-            {isApp
-              ? '让 GitHub Actions 或本机 CLI 更新镜像版本。Token 可直接部署正式应用，仅限此应用，最多保留 10 个。'
-              : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
+      {!revokeOnly && (
+        <>
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-medium">自动部署</h3>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                {isApp
+                  ? '让 GitHub Actions 或本机 CLI 更新镜像版本。Token 可直接部署正式应用，仅限此应用，最多保留 10 个。'
+                  : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {actions}
+              <Button
+                className="h-11 sm:h-8"
+                disabled={loading || tokens.length >= 10}
+                onClick={() => {
+                  setError('')
+                  setOpen(true)
+                }}
+              >
+                创建部署 Token
+              </Button>
+            </div>
+          </div>
+          <p className="mb-4 text-xs text-muted">
+            <a
+              href={`https://github.com/zby909/stack-nest-server/blob/main/docs/usage/${isApp ? 'DOCKER_AUTOMATION' : 'AUTOMATION'}.md`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              查看命令行与 GitHub Actions 教程 ↗
+            </a>
+            <span>
+              {isApp
+                ? ' · 仅更新同一镜像仓库，沿用端口、环境变量、资源和数据目录。'
+                : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
+            </span>
           </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {actions}
-          <Button
-            className="h-11 sm:h-8"
-            disabled={loading || tokens.length >= 10}
-            onClick={() => {
-              setError('')
-              setOpen(true)
-            }}
-          >
-            创建部署 Token
-          </Button>
-        </div>
-      </div>
-      <p className="mb-4 text-xs text-muted">
-        <a
-          href={`https://github.com/zby909/stack-nest-server/blob/main/docs/usage/${isApp ? 'DOCKER_AUTOMATION' : 'AUTOMATION'}.md`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline"
-        >
-          查看命令行与 GitHub Actions 教程 ↗
-        </a>
-        <span>
-          {isApp
-            ? ' · 仅更新同一镜像仓库，沿用端口、环境变量、资源和数据目录。'
-            : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
-        </span>
-      </p>
+        </>
+      )}
       {error && !open && (
         <Alert
           type="error"

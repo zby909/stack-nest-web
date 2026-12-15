@@ -49,7 +49,7 @@ async function digest(file: File) {
 }
 
 // toHex 输出固定长度的十六进制摘要。
-function toHex(buffer: ArrayBuffer) {
+function toHex(buffer: ArrayBuffer | Uint8Array) {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
@@ -190,11 +190,84 @@ export async function uploadProject(
   }
   rememberRecovery(saved)
   onSession(session)
-  const path = `/api/uploads/${encodeURIComponent(session.id)}`
+  await sendChunks(
+    '/api/uploads',
+    session,
+    normalized,
+    file,
+    signal,
+    notify,
+    512 * 1024,
+    checkpoint,
+  )
+  return confirmUpload(session, signal, notify)
+}
+
+// uploadAppImage 逐块计算大包摘要。只存目标和文件的摘要键，不保存其他表单字段。
+export async function uploadAppImage(
+  userId: string,
+  slug: string,
+  appId: string | undefined,
+  generation: number | undefined,
+  file: File,
+  signal: AbortSignal,
+  notify: (state: UploadProgress) => void,
+  onSession: (session: UploadSession) => void,
+  previous?: UploadSession,
+) {
+  if (!crypto.randomUUID) throw new Error('断点续传需要通过 HTTPS 或 localhost 访问')
+  notify({ phase: 'hashing', percent: 0 })
+  const { sha256 } = await import('@noble/hashes/sha2.js')
+  const hash = sha256.create()
+  const step = 4 * 1024 * 1024
+  for (let start = 0; start < file.size; start += step) {
+    signal.throwIfAborted()
+    const part = await file.slice(start, start + step).arrayBuffer()
+    signal.throwIfAborted()
+    hash.update(new Uint8Array(part))
+    notify({ phase: 'hashing', percent: Math.floor(((start + part.byteLength) * 100) / file.size) })
+  }
+  const input = { slug, appId, fileName: file.name, size: file.size, sha256: toHex(hash.digest()) }
+  const key =
+    'stacknest:image-upload:' +
+    toHex(sha256(new TextEncoder().encode(JSON.stringify([userId, generation, input]))))
+  const session = rememberSession(key, userId, previous)
+  onSession(session)
+  await sendChunks('/api/app-image-uploads', session, input, file, signal, notify, step)
+  signal.throwIfAborted()
+  notify({ phase: 'publishing', percent: 100 })
+  return session
+}
+
+// clearImageUpload 成功入队只清本地线索，手动放弃时也请求删除临时分片。
+export async function clearImageUpload(session: UploadSession, discard = false) {
+  if (discard)
+    await http.delete(`/api/app-image-uploads/${encodeURIComponent(session.id)}`, {
+      timeout: 15_000,
+    })
+  try {
+    if (localStorage.getItem(session.key) === session.id) localStorage.removeItem(session.key)
+  } catch {
+    /* 隐私模式下不依赖本地存储。 */
+  }
+}
+
+// sendChunks 静态文件和镜像包共用偏移校验、分片降级和有限次重试。
+async function sendChunks(
+  base: string,
+  session: UploadSession,
+  normalized: object,
+  file: File,
+  signal: AbortSignal,
+  notify: (state: UploadProgress) => void,
+  initialChunk: number,
+  checkpoint?: (status: UploadStatus) => void,
+) {
+  const path = `${base}/${encodeURIComponent(session.id)}`
   let status = checkStatus(
     (
       await http.post<UploadStatus>(
-        '/api/uploads',
+        base,
         { id: session.id, ...normalized },
         { signal, timeout: 15_000 },
       )
@@ -202,10 +275,9 @@ export async function uploadProject(
     file.size,
     session.id,
   )
-  checkpoint(status)
+  checkpoint?.(status)
   const minChunk = status.minChunkSize ?? status.chunkSize
-  // 老服务仍按原协议传片；支持小分片时先用 512 KiB，弱网失败后缩小至最小值。
-  let chunkSize = Math.max(minChunk, Math.min(status.chunkSize, 512 * 1024))
+  let chunkSize = Math.max(minChunk, Math.min(status.chunkSize, initialChunk))
   let failures = 0
   while (status.offset < file.size && !status.completed) {
     signal.throwIfAborted()
@@ -242,7 +314,7 @@ export async function uploadProject(
       )
       if (status.offset !== offset + chunk.size)
         throw new Error('服务器确认的分片长度不一致，已停止上传，请稍后继续')
-      checkpoint(status)
+      checkpoint?.(status)
       failures = 0
     } catch (error) {
       progressActive = false
@@ -260,13 +332,12 @@ export async function uploadProject(
       )
       if (status.offset < offset)
         throw new Error('服务器返回的进度低于已确认进度，已停止上传，请稍后继续', { cause: error })
-      checkpoint(status)
+      checkpoint?.(status)
       if (status.offset > offset) failures = 0
     } finally {
       progressActive = false
     }
   }
-  return confirmUpload(session, signal, notify)
 }
 
 // getUploadStatus 恢复入口查询真实进度，不依据浏览器保存的百分比继续传输。

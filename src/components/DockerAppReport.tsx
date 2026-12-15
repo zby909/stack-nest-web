@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { imageLabel } from '../lib/format'
 import { Alert, Button, Input, Modal, message } from 'antd'
 import type { AppView } from '../types/app'
 
@@ -27,7 +28,7 @@ export default function DockerAppReport({
         `应用：${app.name} (${app.slug})`,
         `应用 ID：${app.id}`,
         `任务代次：${app.generation}`,
-        `当前配置镜像：${app.image}（失败后可能已恢复旧版）`,
+        `当前配置镜像：${imageLabel(app.image)}（失败后可能已恢复旧版）`,
         `配置更新时间：${app.updatedAt}`,
         `任务状态：${app.status}${stage ? ` / ${stage}` : ''}`,
         `失败摘要：${app.error || '见下方失败详情'}`,

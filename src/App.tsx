@@ -25,7 +25,7 @@ const titles: Record<Page, string> = {
 const headings = {
   apps: {
     heading: '让应用运行起来。',
-    description: '填写镜像地址，部署单个 HTTP 服务并管理运行状态。',
+    description: '填写镜像地址或上传镜像包，部署单个 HTTP 服务并管理运行状态。',
   },
   activity: { heading: '操作日志', description: '查看登录、项目发布和管理操作的结果。' },
   users: { heading: '管理登录邮箱', description: '维护成员权限，查看操作与登录记录。' },

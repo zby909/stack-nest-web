@@ -1,9 +1,27 @@
-import { useState } from 'react'
-import { Alert, Checkbox, Collapse, Form, Input, InputNumber, Modal } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Collapse,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Progress,
+  Radio,
+  Upload,
+} from 'antd'
+import {
+  clearImageUpload,
+  uploadAppImage,
+  type UploadProgress,
+  type UploadSession,
+} from '../api/uploads'
 import { environmentPatch, parseEnv, type EnvironmentRow } from '../lib/appEnvironment'
 import DockerAppEnvironment from './DockerAppEnvironment'
 import { saveApp } from '../api/apps'
-import { getErrorMessage } from '../lib/format'
+import { formatBytes, getErrorMessage, imageLabel } from '../lib/format'
 import type { AppInput, AppView } from '../types/app'
 
 type Values = Omit<AppInput, 'env' | 'envPatch' | 'registry'> & {
@@ -14,11 +32,13 @@ type Values = Omit<AppInput, 'env' | 'envPatch' | 'registry'> & {
 
 // DockerAppForm 每次打开都重新创建，关闭时销毁未提交的敏感值。
 export default function DockerAppForm({
+  userId,
   target,
   maxMemoryMiB,
   onClose,
   onSaved,
 }: {
+  userId: string
   target: AppView | null
   maxMemoryMiB: number
   onClose: () => void
@@ -29,6 +49,37 @@ export default function DockerAppForm({
   const [error, setError] = useState('')
   const replacing = Form.useWatch('replaceEnv', form)
   const app = target?.app
+  const isArchive = app?.image.startsWith('upload://')
+  const reuse = isArchive && app?.imageId
+  const [fromFile, setFromFile] = useState(!!isArchive)
+  const [file, setFile] = useState<File>()
+  const [progress, setProgress] = useState<UploadProgress>()
+  const [session, setSession] = useState<UploadSession>()
+  const controller = useRef<AbortController | null>(null)
+  const feedback = useRef<HTMLDivElement>(null)
+  const uploading = !!progress
+  useEffect(() => {
+    if (uploading || error) feedback.current?.scrollIntoView({ block: 'nearest' })
+  }, [uploading, error])
+  useEffect(() => () => controller.current?.abort(), [])
+  const pausable =
+    saving && progress && ['hashing', 'uploading', 'retrying'].includes(progress.phase)
+
+  // resetFile 主动更换文件时释放未完成的分片和上传名额。
+  const resetFile = async () => {
+    setSaving(true)
+    try {
+      if (session) await clearImageUpload(session, true)
+      setFile(undefined)
+      setSession(undefined)
+      setProgress(undefined)
+      setError('')
+    } catch (failure) {
+      setError(getErrorMessage(failure, '放弃上传失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
   const [environment, setEnvironment] = useState<EnvironmentRow[]>(() =>
     (app?.envKeys ?? []).map((key) => ({
       id: key,
@@ -41,44 +92,73 @@ export default function DockerAppForm({
 
   // submit 保留未替换的配置，仓库密码不会从服务端回填。
   const submit = async () => {
-    if (saving) return
+    if (saving || controller.current) return
     let values: Values
     try {
       values = await form.validateFields()
     } catch {
       return
     }
+    if (controller.current) return
+    const task = new AbortController()
+    controller.current = task
     setSaving(true)
     setError('')
     try {
       const { envText, registryUsername, registryPassword, ...fields } = values
-      if (fields.clearRegistry && (registryUsername || registryPassword))
+      if (!fromFile && fields.clearRegistry && (registryUsername || registryPassword))
         throw new Error('不能同时填写并清除仓库凭据。')
-      if (!!registryUsername !== !!registryPassword)
+      if (!fromFile && !!registryUsername !== !!registryPassword)
         throw new Error('请同时填写仓库用户名与密码 / 令牌。')
-      await saveApp(
-        {
-          ...fields,
-          dataPath: fields.dataPath ?? '',
-          healthPath: fields.healthPath ?? '',
-          startupTimeoutSeconds: fields.startupTimeoutSeconds ?? app?.startupTimeoutSeconds ?? 60,
-          env: !app || fields.replaceEnv ? parseEnv(envText ?? '') : {},
-          envPatch: app && !fields.replaceEnv ? environmentPatch(environment) : undefined,
-          replaceEnv: !app || fields.replaceEnv === true,
-          clearRegistry: fields.clearRegistry === true,
-          registry:
-            registryUsername && registryPassword
-              ? { username: registryUsername, password: registryPassword }
-              : undefined,
-          generation: app?.generation,
-        },
-        app?.id,
-      )
+      const input: AppInput = {
+        ...fields,
+        image: fromFile ? (reuse && !file ? app.image : '') : fields.image,
+        slug: app?.slug ?? fields.slug,
+        dataPath: fields.dataPath ?? '',
+        healthPath: fields.healthPath ?? '',
+        startupTimeoutSeconds: fields.startupTimeoutSeconds ?? app?.startupTimeoutSeconds ?? 60,
+        env: !app || fields.replaceEnv ? parseEnv(envText ?? '') : {},
+        envPatch: app && !fields.replaceEnv ? environmentPatch(environment) : undefined,
+        replaceEnv: !app || fields.replaceEnv === true,
+        clearRegistry: fromFile || fields.clearRegistry === true,
+        registry:
+          !fromFile && registryUsername && registryPassword
+            ? { username: registryUsername, password: registryPassword }
+            : undefined,
+        generation: app?.generation,
+      }
+      let uploaded: UploadSession | undefined
+      if (fromFile) {
+        if (!file && !reuse) throw new Error('请选择 docker save 导出的 .tar 镜像包')
+        if (file) {
+          uploaded = await uploadAppImage(
+            userId,
+            input.slug!,
+            app?.id,
+            app?.generation,
+            file,
+            task.signal,
+            setProgress,
+            setSession,
+            session,
+          )
+          input.imageUploadId = uploaded.id
+        }
+      }
+      task.signal.throwIfAborted()
+      await saveApp(input, app?.id)
+      if (uploaded) await clearImageUpload(uploaded)
       onSaved()
       onClose()
     } catch (failure) {
+      if (task.signal.aborted) {
+        setProgress((last) => ({ phase: 'paused', percent: last?.confirmedPercent ?? 0 }))
+        return
+      }
+      setProgress(undefined)
       setError(getErrorMessage(failure, '提交应用失败'))
     } finally {
+      controller.current = null
       setSaving(false)
     }
   }
@@ -87,22 +167,26 @@ export default function DockerAppForm({
     <Modal
       open
       title={app ? '更新 Docker 应用' : '部署 Docker 应用'}
-      okText={app ? '提交更新' : '开始部署'}
-      cancelText="取消"
-      confirmLoading={saving}
+      okText={fromFile && session && !saving ? '继续上传' : app ? '提交更新' : '开始部署'}
+      cancelText={pausable ? '暂停上传' : '取消'}
+      cancelButtonProps={{ disabled: saving && !pausable }}
+      okButtonProps={{ loading: saving }}
       onOk={() => void submit()}
       onCancel={() => {
-        if (!saving) onClose()
+        if (pausable) controller.current?.abort()
+        else if (!saving) onClose()
       }}
       closable={!saving}
       mask={{ closable: !saving }}
       keyboard={!saving}
       destroyOnHidden
     >
-      <p className="mb-4 text-sm text-muted">
-        填写已构建的 Linux amd64 镜像。部署在后台执行，完成前可以关闭页面。
-      </p>
-      {error && <Alert type="error" showIcon title={error} className="mb-4" />}
+      <p className="mb-4 text-sm text-muted">支持 Linux amd64 镜像。提交成功后，部署在后台继续。</p>
+      {error && (
+        <div ref={feedback}>
+          <Alert type="error" showIcon title={error} className="mb-4" />
+        </div>
+      )}
       <Form
         form={form}
         layout="vertical"
@@ -110,7 +194,7 @@ export default function DockerAppForm({
         initialValues={{
           name: app?.name ?? '',
           slug: app?.slug ?? '',
-          image: app?.image ?? '',
+          image: isArchive ? '' : (app?.image ?? ''),
           port: app?.port ?? 3000,
           memoryMiB: app?.memoryMiB ?? 256,
           cpus: app?.cpus ?? 0.5,
@@ -140,15 +224,103 @@ export default function DockerAppForm({
             },
           ]}
         >
-          <Input disabled={!!app} maxLength={32} autoComplete="off" placeholder="my-app" />
+          <Input
+            disabled={!!app || saving || !!session}
+            maxLength={32}
+            autoComplete="off"
+            placeholder="my-app"
+          />
         </Form.Item>
-        <Form.Item
-          name="image"
-          label="镜像地址"
-          rules={[{ required: true, whitespace: true, message: '请输入镜像地址' }, { max: 256 }]}
-        >
-          <Input autoComplete="off" placeholder="docker.io/用户名/应用:版本" />
+        <Form.Item label="镜像来源">
+          <Radio.Group
+            value={fromFile}
+            disabled={saving || !!session}
+            onChange={(event) => {
+              setFromFile(event.target.value === true)
+              setError('')
+              setProgress(undefined)
+            }}
+          >
+            <Radio.Button value={false}>从仓库拉取</Radio.Button>
+            <Radio.Button value={true}>上传镜像包</Radio.Button>
+          </Radio.Group>
         </Form.Item>
+        {fromFile ? (
+          <div className="mb-5 min-w-0 text-sm">
+            {!file && reuse && (
+              <p className="mb-2 break-all">
+                当前{imageLabel(app.image)}。不选新文件将沿用当前镜像。
+              </p>
+            )}
+            {file ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-subtle p-3">
+                <span className="min-w-0 break-all">
+                  {file.name} · {formatBytes(file.size)}
+                </span>
+                <Button size="small" onClick={() => void resetFile()}>
+                  {session ? '放弃上传' : '移除'}
+                </Button>
+              </div>
+            ) : (
+              <Upload.Dragger
+                accept=".tar"
+                multiple={false}
+                showUploadList={false}
+                beforeUpload={(picked) => {
+                  if (
+                    !/\.tar$/i.test(picked.name) ||
+                    picked.size === 0 ||
+                    picked.size > 2 * 1024 ** 3
+                  ) {
+                    setError('请选择非空的 .tar 文件，最大 2 GiB')
+                  } else {
+                    setFile(picked)
+                    setError('')
+                  }
+                  return false
+                }}
+              >
+                <p className="px-2 py-1">
+                  {reuse ? '选择新镜像包（可选）' : '选择或拖入 .tar 镜像包'}
+                </p>
+              </Upload.Dragger>
+            )}
+            {progress && (
+              <div ref={feedback} className="mt-2" role="status">
+                {progress.phase === 'hashing'
+                  ? '正在计算校验值'
+                  : progress.phase === 'retrying'
+                    ? '网络不稳定，正在重试'
+                    : progress.phase === 'paused'
+                      ? '已暂停'
+                      : progress.phase === 'publishing'
+                        ? '正在校验镜像包并提交部署'
+                        : '正在上传镜像包'}
+                <Progress
+                  size="small"
+                  percent={progress.percent}
+                  status={saving ? 'active' : 'normal'}
+                />
+              </div>
+            )}
+            <div className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
+              <p>
+                用 <code className="break-all">docker save -o app.tar app:v1</code>{' '}
+                导出单个镜像。文件和解压后的镜像均不超过 2 GiB。
+              </p>
+              <p>上传期间请保持页面打开。中断后 24 小时内可用相同标识重选原文件续传。</p>
+              {app?.hasRegistry && <p>切换到镜像包将清除已保存的仓库凭据。</p>}
+            </div>
+          </div>
+        ) : (
+          <Form.Item
+            name="image"
+            label="镜像地址"
+            rules={[{ required: true, whitespace: true, message: '请输入镜像地址' }, { max: 256 }]}
+          >
+            <Input autoComplete="off" placeholder="docker.io/用户名/应用:版本" />
+          </Form.Item>
+        )}
         <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-3">
           <Form.Item name="port" label="容器端口" rules={[{ required: true }]}>
             <InputNumber min={1} max={65535} precision={0} className="w-full" />
@@ -233,25 +405,29 @@ export default function DockerAppForm({
                 </Form.Item>
               ),
             },
-            {
-              key: 'registry',
-              label: app?.hasRegistry ? '私有仓库（已有凭据，留空保留）' : '私有仓库（可选）',
-              children: (
-                <>
-                  <Form.Item name="registryUsername" label="仓库用户名">
-                    <Input autoComplete="off" />
-                  </Form.Item>
-                  <Form.Item name="registryPassword" label="仓库密码 / 访问令牌">
-                    <Input.Password autoComplete="new-password" />
-                  </Form.Item>
-                  {app?.hasRegistry && (
-                    <Form.Item name="clearRegistry" valuePropName="checked">
-                      <Checkbox>清除已保存的仓库凭据</Checkbox>
-                    </Form.Item>
-                  )}
-                </>
-              ),
-            },
+            ...(fromFile
+              ? []
+              : [
+                  {
+                    key: 'registry',
+                    label: app?.hasRegistry ? '私有仓库（已有凭据，留空保留）' : '私有仓库（可选）',
+                    children: (
+                      <>
+                        <Form.Item name="registryUsername" label="仓库用户名">
+                          <Input autoComplete="off" />
+                        </Form.Item>
+                        <Form.Item name="registryPassword" label="仓库密码 / 访问令牌">
+                          <Input.Password autoComplete="new-password" />
+                        </Form.Item>
+                        {app?.hasRegistry && (
+                          <Form.Item name="clearRegistry" valuePropName="checked">
+                            <Checkbox>清除已保存的仓库凭据</Checkbox>
+                          </Form.Item>
+                        )}
+                      </>
+                    ),
+                  },
+                ]),
           ]}
         />
       </Form>
