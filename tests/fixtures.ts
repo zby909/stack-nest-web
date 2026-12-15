@@ -87,7 +87,9 @@ export const test = base.extend<{ api: MockAPI }>({
       }
       const receiver =
         browserName === 'webkit'
-          ? await startUploadReceiver(state.uploads, state.projects, baseURL!, state.unexpected)
+          ? await startUploadReceiver(baseURL!, state.unexpected, (route) =>
+              mockUploads(route, state.uploads, state.projects),
+            )
           : undefined
       await context.route('**/*', async (route) => {
         const request = route.request()

@@ -147,7 +147,7 @@ export default function DockerApps({
           className="mb-4"
           type="warning"
           showIcon
-          title="Docker 运行器不可用，暂时不能操作应用。"
+          title="Docker 运行器暂时不可用，仍可创建、配置和删除空应用。"
         />
       )}
       {detail && (
@@ -247,6 +247,11 @@ export default function DockerApps({
             const empty = app.status === 'empty'
             const pending = app.status === 'pending' || app.status === 'deploying'
             const running = runtime?.state === 'running'
+            const needsUpload =
+              app.status === 'error' &&
+              app.image.startsWith('upload://') &&
+              !app.imageId &&
+              !running
             const disabled = pending || busyIds.has(app.id) || !result?.available
             return (
               <article
@@ -303,7 +308,7 @@ export default function DockerApps({
                       ? phase[app.status]
                       : running
                         ? '运行中'
-                        : runtime
+                        : runtime && !needsUpload
                           ? '已停止'
                           : app.canceled
                             ? '部署已取消'
@@ -348,7 +353,9 @@ export default function DockerApps({
                     <div className="sm:col-span-2">
                       <dt className="text-muted">镜像标识</dt>
                       <dd className="mt-1 break-all">
-                        {runtime?.imageId || app.imageId || '等待部署'}
+                        {runtime?.imageId ||
+                          app.imageId ||
+                          (needsUpload ? '等待重新上传' : '等待部署')}
                       </dd>
                     </div>
                   </dl>
@@ -416,7 +423,7 @@ export default function DockerApps({
                       </Button>
                       <Button
                         className="h-11 sm:h-8"
-                        disabled={disabled}
+                        disabled={busyIds.has(app.id)}
                         danger
                         onClick={() => setDeleting(view)}
                       >
@@ -447,7 +454,7 @@ export default function DockerApps({
                         onClick={() => setEditor({ target: view })}
                         disabled={disabled}
                       >
-                        更新
+                        {needsUpload ? '重新上传' : '更新'}
                       </Button>
                       <Dropdown
                         trigger={['click']}
@@ -474,18 +481,22 @@ export default function DockerApps({
                                 ]
                               : []),
                             { type: 'divider' },
-                            {
-                              key: 'start-stop',
-                              label: running ? '停止' : '启动',
-                              disabled,
-                              onClick: () => void act(view, running ? 'stop' : 'start'),
-                            },
-                            {
-                              key: 'restart',
-                              label: '重启',
-                              disabled: disabled || !running,
-                              onClick: () => void act(view, 'restart'),
-                            },
+                            ...(!needsUpload
+                              ? [
+                                  {
+                                    key: 'start-stop',
+                                    label: running ? '停止' : '启动',
+                                    disabled,
+                                    onClick: () => void act(view, running ? 'stop' : 'start'),
+                                  },
+                                  {
+                                    key: 'restart',
+                                    label: '重启',
+                                    disabled: disabled || !running,
+                                    onClick: () => void act(view, 'restart'),
+                                  },
+                                ]
+                              : []),
                             {
                               key: 'delete',
                               label: '删除应用',
@@ -562,7 +573,8 @@ export default function DockerApps({
           }}
         >
           <p className="text-sm leading-relaxed">
-            停止本次排队或镜像拉取，之后可以修改配置重新部署。已运行的版本会继续提供服务。
+            停止本次部署，已运行的版本会继续提供服务。
+            {cancelling.app.image.startsWith('upload://') && '再次部署此版本需要重新上传镜像包。'}
           </p>
         </Modal>
       )}
@@ -580,7 +592,9 @@ export default function DockerApps({
           }}
         >
           <p className="text-sm leading-relaxed">
-            将永久删除此应用的容器、专属网络和持久化数据，无法撤销。镜像不会做全局清理。
+            {deleting.app.status === 'empty'
+              ? '将删除空应用及其部署 Token，释放域名、应用名额和内存额度。此操作无法撤销。'
+              : '将永久删除此应用的容器、专属网络和持久化数据，部署 Token 同时失效。镜像不会做全局清理。'}
           </p>
         </Modal>
       )}

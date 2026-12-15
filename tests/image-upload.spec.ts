@@ -2,11 +2,14 @@ import { test, expect } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { admin } from './data.ts'
 import { activateControl, waitForDialog } from './helpers.ts'
+import { startUploadReceiver } from './upload-server.ts'
+import type { UploadRoute } from './upload-mock.ts'
 import type { AppInput } from '../src/types/app.ts'
 
 // 模拟镜像分片中断、按原编号继续以及更新配置复用本地镜像。
-test('上传镜像包支持暂停续传，更新配置无需重传', async ({ page, hasTouch }) => {
+test('上传镜像包支持暂停续传，更新配置无需重传', async ({ page, hasTouch, baseURL }) => {
   const bytes = Buffer.alloc(4 * 1024 * 1024 + 391, 37)
+  bytes.fill(62, 4194304)
   const file = { name: '本地构建.tar', mimeType: 'application/x-tar', buffer: bytes }
   const ref = 'upload://d88cb30a-5578-43cc-b9db-7f690f0258c0/' + file.name
   const writes: AppInput[] = []
@@ -18,7 +21,8 @@ test('上传镜像包支持暂停续传，更新配置无需重传', async ({ pa
   const wait = new Promise<void>((resolve) => {
     resume = resolve
   })
-  await page.route('**/api/**', async (route) => {
+  // 普通请求由 Playwright 拦截，分片由本机 HTTP 服务接收并逐字节检查。
+  const mock = async (route: UploadRoute) => {
     const request = route.request(),
       path = new URL(request.url()).pathname
     const method = request.method()
@@ -56,6 +60,7 @@ test('上传镜像包支持暂停续传，更新配置无需重传', async ({ pa
         return route.abort()
       }
       const chunk = request.postDataBuffer()!
+      expect(chunk.length).toBe(Math.min(4194304, bytes.length - offset))
       expect(chunk.equals(bytes.subarray(offset, offset + chunk.length))).toBeTruthy()
       offset += chunk.length
       return reply(progress())
@@ -84,50 +89,69 @@ test('上传镜像包支持暂停续传，更新配置无需重传', async ({ pa
       })
     }
     return reply({}, 404)
-  })
-  await page.goto('/apps')
-  await activateControl(page.getByRole('button', { name: '＋ 部署应用' }), hasTouch)
-  const dialog = page.getByRole('dialog')
-  await waitForDialog(dialog)
-  await dialog.getByLabel('应用名称', { exact: true }).fill('Example')
-  await dialog.getByLabel('应用标识', { exact: true }).fill('example')
-  await activateControl(dialog.getByText('上传镜像包', { exact: true }), hasTouch)
-  await expect(dialog.getByText('私有仓库（可选）')).toHaveCount(0)
-  await dialog.locator('input[type=file]').setInputFiles(file)
-  await activateControl(dialog.getByRole('button', { name: '开始部署' }), hasTouch)
-  await expect.poll(() => offsets.length).toBe(2)
-  await activateControl(dialog.getByRole('button', { name: '暂停上传' }), hasTouch)
-  await expect(dialog.getByText('已暂停', { exact: false })).toBeVisible()
-  resume()
-  expect(writes).toHaveLength(0)
-  await activateControl(dialog.getByRole('button', { name: '继续上传' }), hasTouch)
-  await expect(dialog).toBeHidden()
-  expect(offsets).toEqual([0, 4194304, 4194304])
-  expect(offset).toBe(bytes.length)
-  expect(writes[0]).toMatchObject({
-    image: '',
-    imageUploadId: id,
-    slug: 'example',
-    clearRegistry: true,
-  })
-  await expect(page.getByText('example · 镜像包 · 本地构建.tar', { exact: true })).toBeVisible()
-  await activateControl(page.getByRole('button', { name: /^更\s*新$/ }), hasTouch)
-  await waitForDialog(dialog)
-  await expect(dialog.getByText(/不选新文件将沿用当前镜像/)).toBeVisible()
-  await activateControl(dialog.getByRole('button', { name: '提交更新' }), hasTouch)
-  await expect(dialog).toBeHidden()
-  expect(writes[1]).toMatchObject({ image: ref, generation: 1 })
-  expect(writes[1].imageUploadId).toBeUndefined()
-  const first = id
-  id = ''
-  offset = 0
-  await activateControl(page.getByRole('button', { name: /^更\s*新$/ }), hasTouch)
-  await waitForDialog(dialog)
-  await dialog.locator('input[type=file]').setInputFiles(file)
-  await activateControl(dialog.getByRole('button', { name: '提交更新' }), hasTouch)
-  await expect(dialog).toBeHidden()
-  expect(id).not.toEqual(first)
-  expect(writes[2]).toMatchObject({ image: '', imageUploadId: id, generation: 2, slug: 'example' })
+  }
+  const errors: string[] = []
+  const receiver = await startUploadReceiver(baseURL!, errors, mock)
+  try {
+    await page.route('**/api/**', (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (route.request().method() === 'PATCH' && pathname.startsWith('/api/app-image-uploads/'))
+        return route.continue({ url: receiver.url + pathname })
+      return mock(route)
+    })
+    await page.goto('/apps')
+    await activateControl(page.getByRole('button', { name: '＋ 部署应用' }), hasTouch)
+    const dialog = page.getByRole('dialog')
+    await waitForDialog(dialog)
+    await dialog.getByLabel('应用名称', { exact: true }).fill('Example')
+    await dialog.getByLabel('应用标识', { exact: true }).fill('example')
+    await activateControl(dialog.getByText('上传镜像包', { exact: true }), hasTouch)
+    await expect(dialog.getByText('私有仓库（可选）')).toHaveCount(0)
+    await dialog.locator('input[type=file]').setInputFiles(file)
+    await activateControl(dialog.getByRole('button', { name: '开始部署' }), hasTouch)
+    await expect.poll(() => offsets.length).toBe(2)
+    await activateControl(dialog.getByRole('button', { name: '暂停上传' }), hasTouch)
+    await expect(dialog.getByText('已暂停', { exact: false })).toBeVisible()
+    resume()
+    expect(writes).toHaveLength(0)
+    await activateControl(dialog.getByRole('button', { name: '继续上传' }), hasTouch)
+    await expect(dialog).toBeHidden()
+    expect(offsets).toEqual([0, 4194304, 4194304])
+    expect(offset).toBe(bytes.length)
+    expect(writes[0]).toMatchObject({
+      image: '',
+      imageUploadId: id,
+      slug: 'example',
+      clearRegistry: true,
+    })
+    await expect(page.getByText('example · 镜像包 · 本地构建.tar', { exact: true })).toBeVisible()
+    await activateControl(page.getByRole('button', { name: /^更\s*新$/ }), hasTouch)
+    await waitForDialog(dialog)
+    await expect(dialog.getByText(/不选新文件将沿用当前镜像/)).toBeVisible()
+    await activateControl(dialog.getByRole('button', { name: '提交更新' }), hasTouch)
+    await expect(dialog).toBeHidden()
+    expect(writes[1]).toMatchObject({ image: ref, generation: 1 })
+    expect(writes[1].imageUploadId).toBeUndefined()
+    const first = id
+    id = ''
+    offset = 0
+    await activateControl(page.getByRole('button', { name: /^更\s*新$/ }), hasTouch)
+    await waitForDialog(dialog)
+    await dialog.locator('input[type=file]').setInputFiles(file)
+    await activateControl(dialog.getByRole('button', { name: '提交更新' }), hasTouch)
+    await expect(dialog).toBeHidden()
+    expect(id).not.toEqual(first)
+    expect(writes[2]).toMatchObject({
+      image: '',
+      imageUploadId: id,
+      generation: 2,
+      slug: 'example',
+    })
+  } finally {
+    resume()
+    await receiver.close()
+    expect(errors).toEqual([])
+  }
 })
 
 // 创建阶段仅保存配置，不发起镜像上传；直接带到绑定空应用的 Token 和 AI 说明。
@@ -167,4 +191,42 @@ test('空 Docker 应用无需镜像即可交给 AI 部署', async ({ page, hasTo
   await activateControl(page.getByRole('button', { name: '交给 AI 部署' }), hasTouch)
   await expect(page.getByLabel('AI 部署说明')).toHaveValue(/docker save.*app deploy --file/)
   await expect(page.getByLabel('AI 部署说明')).toHaveValue(new RegExp(id))
+})
+
+// 首次失败没有可启动的镜像，空应用无须等待运行器上线才能删除。
+test('首次导入失败可重新上传，空应用可在运行器离线时删除', async ({ page, hasTouch }) => {
+  const sample = {
+    name: 'Sample',
+    slug: 'sample',
+    id: 'test-app',
+    image: 'upload://ea9a51a6-4abc-4fb6-800f-77972bc02926/example.tar',
+    port: 3000,
+    memoryMiB: 128,
+    cpus: 0.5,
+    generation: 2,
+    envKeys: [],
+    status: 'error',
+    error: '镜像包格式无效',
+  }
+  const limits = { maxApps: 3, totalMemoryMiB: 2048, maxMemoryMiB: 1024 }
+  let offline = false
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: admin })
+    if (path !== '/api/apps') return route.fulfill({ status: 404 })
+    const app = offline ? { ...sample, status: 'empty', image: '', error: '' } : sample
+    return route.fulfill({ json: { apps: [{ app }], limits, available: !offline } })
+  })
+  await page.goto('/apps')
+  await expect(page.getByRole('button', { name: '重新上传' })).toBeVisible()
+  await activateControl(page.getByRole('button', { name: '更多操作：Sample' }), hasTouch)
+  await expect(page.getByRole('menuitem', { name: '删除应用' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /启动|重启/ })).toHaveCount(0)
+  offline = true
+  await page.reload()
+  const remove = page.getByRole('button', { name: '删除应用' })
+  await expect(remove).toBeEnabled()
+  await activateControl(remove, hasTouch)
+  await expect(page.getByRole('dialog')).toContainText('Token')
+  await expect(page.getByRole('dialog')).not.toContainText('持久化数据')
 })

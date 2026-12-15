@@ -1,15 +1,13 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mockUploads, type UploadMock } from './upload-mock.ts'
-import type { Project } from '../src/types/project.ts'
+import type { UploadRoute } from './upload-mock.ts'
 
 // startUploadReceiver 让 WebKit 发送真实 Blob；其拦截 API 无法读取文件请求体，不能拿空值模拟分片。
 // 上游限制：https://github.com/microsoft/playwright/issues/6479
 export async function startUploadReceiver(
-  state: UploadMock,
-  projects: Project[],
   origin: string,
   errors: string[],
+  handle: (route: UploadRoute) => Promise<void>,
 ) {
   const server = createServer(async (req, res) => {
     try {
@@ -23,7 +21,10 @@ export async function startUploadReceiver(
         res.writeHead(204, cors).end()
         return
       }
-      if (req.method !== 'PATCH' || !/^\/api\/uploads\/[a-f0-9-]+$/.test(req.url ?? '')) {
+      if (
+        req.method !== 'PATCH' ||
+        !/^\/api\/(uploads|app-image-uploads)\/[a-f0-9-]+$/.test(req.url ?? '')
+      ) {
         res.writeHead(404).end()
         return
       }
@@ -41,29 +42,25 @@ export async function startUploadReceiver(
           Array.isArray(value) ? value.join(', ') : (value ?? ''),
         ]),
       )
-      await mockUploads(
-        {
-          request: () => ({
-            url: () => origin + req.url,
-            method: () => 'PATCH',
-            headers: () => headers,
-            postDataJSON: () => JSON.parse(body.toString()),
-            postDataBuffer: () => body,
-          }),
-          fulfill: async (options) => {
-            res.writeHead(options?.status ?? 200, {
-              ...cors,
-              'Content-Type': options?.contentType ?? 'application/json',
-            })
-            res.end(options?.body)
-          },
-          abort: async () => {
-            req.socket.destroy()
-          },
+      await handle({
+        request: () => ({
+          url: () => origin + req.url,
+          method: () => 'PATCH',
+          headers: () => headers,
+          postDataJSON: () => JSON.parse(body.toString()),
+          postDataBuffer: () => body,
+        }),
+        fulfill: async (options) => {
+          res.writeHead(options?.status ?? 200, {
+            ...cors,
+            'Content-Type': options?.contentType ?? 'application/json',
+          })
+          res.end(options?.json === undefined ? options?.body : JSON.stringify(options.json))
         },
-        state,
-        projects,
-      )
+        abort: async () => {
+          req.socket.destroy()
+        },
+      })
     } catch (error) {
       // 测试主动暂停上传可以关闭连接，其他接收错误不能静默通过。
       if (!req.aborted) errors.push(`upload receiver: ${String(error)}`)
