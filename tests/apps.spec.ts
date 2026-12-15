@@ -387,7 +387,7 @@ test('高级启动等待配置保留与输入校验', async ({ page }) => {
 })
 
 // 排障报告绑定失败代次，复制完整脱敏快照，不受日志搜索影响，也不包含环境值。
-test('失败排障信息预览后复制完整快照', async ({ page }) => {
+test('失败排障信息预览后复制完整快照', async ({ page, hasTouch }) => {
   const state = await installAPI(page)
   state.apps[0].app.status = 'error'
   state.apps[0].app.error = '启动失败'
@@ -410,11 +410,16 @@ test('失败排障信息预览后复制完整快照', async ({ page }) => {
     })
   })
   await page.goto('/apps')
-  await page.getByRole('button', { name: '失败详情', exact: true }).click()
+  await activateControl(page.getByRole('button', { name: '失败详情', exact: true }), hasTouch)
   const details = page.getByRole('dialog', { name: '失败详情 · Small HTTP' })
+  await waitForDialog(details)
   await details.getByLabel('搜索失败详情').fill('不存在的内容')
-  await details.getByRole('button', { name: '复制排障信息', exact: true }).click()
+  await activateControl(
+    details.getByRole('button', { name: '复制排障信息', exact: true }),
+    hasTouch,
+  )
   const preview = page.getByRole('dialog', { name: '预览排障信息' })
+  await waitForDialog(preview)
   const text = preview.getByRole('textbox', { name: '排障信息预览' })
   await expect(text).toHaveValue(/任务代次：1/)
   await expect(text).toHaveValue(/healthchecking/)
@@ -423,7 +428,7 @@ test('失败排障信息预览后复制完整快照', async ({ page }) => {
   await expect(text).toHaveValue(/当前配置镜像：example\/http:v1（失败后可能已恢复旧版）/)
   await expect(text).toHaveValue(/本次失败快照[^\n]+\n镜像：example\/http:v2\n启动等待：180 秒/)
   expect(await page.evaluate(() => Reflect.get(window, 'copiedReport'))).toBeUndefined()
-  await preview.getByRole('button', { name: '确认复制', exact: true }).click()
+  await activateControl(preview.getByRole('button', { name: '确认复制', exact: true }), hasTouch)
   expect(await page.evaluate(() => Reflect.get(window, 'copiedReport'))).toBe(
     await text.inputValue(),
   )
@@ -434,15 +439,16 @@ test('失败排障信息预览后复制完整快照', async ({ page }) => {
     animations: 'disabled',
   })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await preview.getByRole('button', { name: '关闭预览', exact: true }).click()
+  await activateControl(preview.getByRole('button', { name: '关闭预览', exact: true }), hasTouch)
+  await expect(preview).toBeHidden()
   state.apps[0].app.generation = 2
-  await details.getByRole('button', { name: '刷新日志', exact: true }).click()
+  await activateControl(details.getByRole('button', { name: '刷新日志', exact: true }), hasTouch)
   await expect(details.getByText('部署任务已更新，请刷新后重试')).toBeVisible()
   await expect(details.getByRole('button', { name: '复制排障信息', exact: true })).toBeDisabled()
 })
 
 // 剪贴板权限不足时仍保留报告文本，可选中全文手动复制。
-test('排障复制被拒绝时可手动选择文本', async ({ page }) => {
+test('排障复制被拒绝时可手动选择文本', async ({ page, hasTouch }) => {
   const state = await installAPI(page)
   state.apps[0].app.status = 'error'
   state.apps[0].app.error = '启动失败'
@@ -450,10 +456,16 @@ test('排障复制被拒绝时可手动选择文本', async ({ page }) => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined }),
   )
   await page.goto('/apps')
-  await page.getByRole('button', { name: '失败详情', exact: true }).click()
-  await page.getByRole('button', { name: '复制排障信息', exact: true }).click()
+  await activateControl(page.getByRole('button', { name: '失败详情', exact: true }), hasTouch)
+  const details = page.getByRole('dialog', { name: '失败详情 · Small HTTP' })
+  await waitForDialog(details)
+  await activateControl(
+    details.getByRole('button', { name: '复制排障信息', exact: true }),
+    hasTouch,
+  )
   const preview = page.getByRole('dialog', { name: '预览排障信息' })
-  await preview.getByRole('button', { name: '确认复制', exact: true }).click()
+  await waitForDialog(preview)
+  await activateControl(preview.getByRole('button', { name: '确认复制', exact: true }), hasTouch)
   await expect(
     preview.getByText('浏览器未允许复制，点击上方文本选中后手动复制即可。'),
   ).toBeVisible()
