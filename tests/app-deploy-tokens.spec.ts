@@ -65,6 +65,7 @@ test('应用自动部署明确授权，一次性展示凭据并支持撤销与�
   )
   await page.getByRole('button', { name: '交给 AI 部署' }).click()
   const ai = page.getByRole('dialog', { name: '交给 AI 部署' })
+  await expect(ai.getByText(/Skill 会预填已配置的管理端地址，不含 Token/)).toBeVisible()
   const instructions = await ai.getByRole('textbox', { name: 'AI 部署说明' }).inputValue()
   expect(instructions).toContain(`应用 ID：${appId}`)
   expect(instructions).toContain('app status')

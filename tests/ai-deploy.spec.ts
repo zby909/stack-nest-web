@@ -3,7 +3,7 @@ import { test, expect, archivePath } from './fixtures.ts'
 import { original } from './data.ts'
 import { assertFits, chooseTheme } from './helpers.ts'
 
-// 验证用户能下载通用 Skill、复制当前项目说明，且这些操作不会签发凭据或上传项目。
+// 验证用户能下载平台 Skill、复制当前项目说明，且这些操作不会签发凭据或上传项目。
 test('交给 AI 部署使用当前地址和已有项目，不携带凭据', async ({ page, api, baseURL }, testInfo) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
@@ -25,6 +25,7 @@ test('交给 AI 部署使用当前地址和已有项目，不携带凭据', asyn
   await page.goto(`/projects/${original.slug}/settings`)
   await page.getByRole('button', { name: '交给 AI 部署' }).click()
   const dialog = page.getByRole('dialog', { name: '交给 AI 部署' })
+  await expect(dialog.getByText(/Skill 会预填已配置的管理端地址，不含 Token/)).toBeVisible()
   const content = await dialog.getByRole('textbox', { name: 'AI 部署说明' }).inputValue()
   expect(content).toContain(`后台：${baseURL}`)
   expect(content).toContain(`项目：${original.slug}`)

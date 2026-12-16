@@ -9,7 +9,7 @@ type DeploymentTarget =
   | { kind?: 'project'; slug: string; projectId: string }
   | { kind: 'app'; slug: string; appId: string; local?: boolean }
 
-// ProjectAIDeploy 按资源种类提供通用 Skill 下载和明确部署说明，不接触 Token 原文。
+// ProjectAIDeploy 为静态站点和应用提供同一份 Skill，各自生成部署说明。
 export default function ProjectAIDeploy(target: DeploymentTarget) {
   const { slug } = target
   const isApp = target.kind === 'app'
@@ -136,7 +136,8 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
               </Button>
             </div>
             <p className="leading-relaxed text-muted">
-              将 Skill 解压到 AI 工具的 Skill 目录并重新加载。CLI 可让 AI 协助安装；已配置可跳过。
+              Skill 会预填已配置的管理端地址，不含 Token。解压到 AI 工具的 Skill 目录后重载，CLI
+              可让 AI 安装。
               {local
                 ? ' 镜像包需要 CLI v1.5.0 或更新版本。'
                 : isApp && ' Docker 需要 CLI v1.0.0-rc.10 或更新版本。'}
