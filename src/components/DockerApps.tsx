@@ -21,6 +21,7 @@ import LazyPanel from './LazyPanel'
 
 const DockerAppAutomation = lazy(() => import('./DockerAppAutomation'))
 const DockerImages = lazy(() => import('./DockerImages'))
+const DockerAppDomains = lazy(() => import('./DockerAppDomains'))
 const DockerAppHistory = lazy(() => import('./DockerAppHistory'))
 
 const phase = {
@@ -60,6 +61,7 @@ export default function DockerApps({
   const [busyIds, setBusyIds] = useState(() => new Set<string>())
   const [showLimits, setShowLimits] = useState(false)
   const [showImages, setShowImages] = useState(false)
+  const [domains, setDomains] = useState<AppView | null>(null)
   const [history, setHistory] = useState<AppView | null>(null)
 
   // load 只读取当前路由的应用，并保留已经收到的新代次。
@@ -292,6 +294,11 @@ export default function DockerApps({
                       <p className="mt-1 text-xs break-all text-dim">所属：{app.ownerEmail}</p>
                     )}
                   </div>
+                  {detail && (
+                    <Button className="h-11 shrink-0 sm:h-8" onClick={() => setDomains(view)}>
+                      域名管理
+                    </Button>
+                  )}
                   <Tag
                     className="m-0 shrink-0"
                     color={
@@ -474,6 +481,11 @@ export default function DockerApps({
                             ...(!detail
                               ? [
                                   {
+                                    key: 'domains',
+                                    label: '域名管理',
+                                    onClick: () => setDomains(view),
+                                  },
+                                  {
                                     key: 'automation',
                                     label: '自动部署',
                                     onClick: () => navigate('/apps/' + app.id + '/automation'),
@@ -527,6 +539,11 @@ export default function DockerApps({
       {showImages && (
         <LazyPanel>
           <DockerImages onClose={() => setShowImages(false)} />
+        </LazyPanel>
+      )}
+      {domains && (
+        <LazyPanel>
+          <DockerAppDomains app={domains.app} onClose={() => setDomains(null)} />
         </LazyPanel>
       )}
       {history && (
@@ -594,7 +611,7 @@ export default function DockerApps({
           <p className="text-sm leading-relaxed">
             {deleting.app.status === 'empty'
               ? '将删除空应用及其部署 Token，释放域名、应用名额和内存额度。此操作无法撤销。'
-              : '将永久删除此应用的容器、专属网络和持久化数据，部署 Token 同时失效。镜像不会做全局清理。'}
+              : '将永久删除此应用的容器、专属网络和持久化数据，部署 Token 同时失效，所有绑定域名将释放。镜像不会做全局清理。'}
           </p>
         </Modal>
       )}

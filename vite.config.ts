@@ -20,7 +20,7 @@ export default defineConfig({
         changeOrigin: false,
         // 隔离预览的页面与绝对资源路径交给 Go，管理页由 Vite 处理。
         bypass(request) {
-          if (!/^stack-nest-[a-z0-9-]+\.localhost(?::\d+)?$/.test(request.headers.host ?? '')) {
+          if (!/^[a-z0-9-]+\.localhost(?::\d+)?$/.test(request.headers.host ?? '')) {
             return request.url ?? '/'
           }
         },

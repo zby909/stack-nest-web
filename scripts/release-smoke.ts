@@ -223,6 +223,29 @@ test('真实发布链路：登录、上传、预览、发布、更新和回退',
       )
       .toBeGreaterThan(0)
 
+    // 在隔离实例真实绑定两类域名，空应用命中后应为 503，未知或解除的域名应为 404。
+    const origin = process.env.STACKNEST_SMOKE_BASE_URL!
+    const headers = { Origin: origin }
+    const empty = await page.request.post(origin + '/api/apps', {
+      headers,
+      data: { empty: true, name: 'Tenant', slug: 'tenant', port: 3000, memoryMiB: 128, cpus: 0.5 },
+    })
+    expect(empty.status()).toBe(202)
+    const domains = origin + '/api/apps/' + (await empty.json()).app.id + '/domains'
+    const tenant = origin.replace('localhost', 'tenant-bob.localhost') + '/api/health'
+    expect((await site.goto(tenant))?.status()).toBe(404)
+    const fixed = await page.request.post(domains, { headers, data: { pattern: 'tenant' } })
+    expect(fixed.status()).toBe(200)
+    const wildcard = await page.request.post(domains, { headers, data: { pattern: 'tenant-*' } })
+    expect(wildcard.status()).toBe(200)
+    expect((await site.goto(tenant))?.status()).toBe(503)
+    const removed = await page.request.delete(domains + '/' + (await wildcard.json()).id, {
+      headers,
+    })
+    expect(removed.status()).toBe(200)
+    expect((await site.goto(tenant))?.status()).toBe(404)
+    expect((await site.goto(origin.replace('localhost', 'tenant.localhost')))?.status()).toBe(503)
+
     const anonymous = await visitor.request.get(
       `${process.env.STACKNEST_SMOKE_BASE_URL}/api/projects`,
     )

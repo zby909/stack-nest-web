@@ -194,6 +194,15 @@ export const visualAPI: Connect.NextHandleFunction = (request, response, next) =
   if (!extra && collection === 'apps') {
     const view = appList.apps.find((item) => item.app.id === key)
     if (view) {
+      if (section === 'domains')
+        return reply({
+          canManage: true,
+          suffix: 'example.org',
+          domains: [
+            { id: 'domain1', pattern: view.app.slug },
+            { id: 'domain2', pattern: view.app.slug + '-*' },
+          ],
+        })
       if (section === 'data-export') return reply({ state: 'no_backup' })
       if (!section) return reply({ ...view, available: appList.available, limits: appList.limits })
       if (section === 'logs') return reply({ text: 'Listening on port 3000\nGET /health 200 OK' })

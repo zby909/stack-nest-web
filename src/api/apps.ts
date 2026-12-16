@@ -1,5 +1,13 @@
 import { http } from '../lib/http'
-import type { AppAction, AppInput, AppList, AppView, AppLimitsView } from '../types/app'
+import type {
+  AppDomain,
+  AppDomains,
+  AppAction,
+  AppInput,
+  AppList,
+  AppView,
+  AppLimitsView,
+} from '../types/app'
 
 // listApps 读取有权限的应用，不把敏感配置放进浏览器存储。
 export async function listApps(signal?: AbortSignal) {
@@ -55,4 +63,19 @@ export async function updateAppLimits(input: {
   expectedRevision: number
 }) {
   return (await http.put<AppLimitsView>('/api/apps/limits', input)).data
+}
+
+// listDomains 读取当前实例的后缀、权限和额外域名。
+export async function listDomains(id: string, signal: AbortSignal) {
+  return (await http.get<AppDomains>(`/api/apps/${id}/domains`, { signal })).data
+}
+
+// bindDomain 添加固定域名或动态前缀。
+export async function bindDomain(id: string, pattern: string) {
+  return (await http.post<AppDomain>(`/api/apps/${id}/domains`, { pattern })).data
+}
+
+// unbindDomain 删除确切的绑定，避免重名误删。
+export async function unbindDomain(id: string, bindingId: string) {
+  await http.delete(`/api/apps/${id}/domains/${bindingId}`)
 }

@@ -93,3 +93,6 @@ export type AppInput = {
   generation?: number
 }
 export type AppAction = 'start' | 'stop' | 'restart' | 'delete' | 'cancel'
+
+export type AppDomain = { id: string; pattern: string }
+export type AppDomains = { canManage: boolean; suffix: string; domains: AppDomain[] }

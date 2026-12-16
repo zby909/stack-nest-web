@@ -66,6 +66,7 @@ export type ActivityEvent = {
     | 'app-restart'
     | 'app-delete'
     | 'app-image-delete'
+    | 'app-domain'
     | 'network'
     | 'app-limits'
     | 'user-add'
