@@ -7,6 +7,9 @@ import type {
   AppList,
   AppView,
   AppLimitsView,
+  UserAppLimitsList,
+  UserAppLimitsUpdate,
+  UserAppLimitsView,
 } from '../types/app'
 
 // listApps 读取有权限的应用，不把敏感配置放进浏览器存储。
@@ -16,7 +19,10 @@ export async function listApps(signal?: AbortSignal) {
 // getApp 详情页仅读取指定且有权限的应用及操作所需的公开限制。
 export async function getApp(id: string, signal?: AbortSignal) {
   return (
-    await http.get<AppView & Pick<AppList, 'available' | 'limits'>>(`/api/apps/${id}`, { signal })
+    await http.get<AppView & Pick<AppList, 'available' | 'limits' | 'userLimits'>>(
+      `/api/apps/${id}`,
+      { signal },
+    )
   ).data
 }
 // saveApp 将镜像地址与受限配置提交为持久化后台任务。
@@ -63,6 +69,25 @@ export async function updateAppLimits(input: {
   expectedRevision: number
 }) {
   return (await http.put<AppLimitsView>('/api/apps/limits', input)).data
+}
+
+// listUserAppLimits 仅超管可调用，返回全部成员的 Docker 应用预算与当前预留。
+export async function listUserAppLimits(signal?: AbortSignal) {
+  return (await http.get<UserAppLimitsList>('/api/users/app-limits', { signal })).data
+}
+
+// getUserAppLimits 仅超管可调用，用于打开弹窗或版本冲突后刷新单用户配额。
+export async function getUserAppLimits(id: string, signal?: AbortSignal) {
+  return (
+    await http.get<UserAppLimitsView>(`/api/users/${encodeURIComponent(id)}/app-limits`, { signal })
+  ).data
+}
+
+// updateUserAppLimits 传递乐观版本号，由超管设置自定义用户配额或恢复默认。
+export async function updateUserAppLimits(id: string, input: UserAppLimitsUpdate) {
+  return (
+    await http.put<UserAppLimitsView>(`/api/users/${encodeURIComponent(id)}/app-limits`, input)
+  ).data
 }
 
 // listDomains 读取当前实例的后缀、权限和额外域名。

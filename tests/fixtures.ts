@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { test as base, expect } from '@playwright/test'
 import type { NetworkView } from '../src/types/network.ts'
+import type { UserAppLimitsView } from '../src/types/app.ts'
 import type { AuthUser } from '../src/types/auth.ts'
 import type { Project } from '../src/types/project.ts'
 import { admin, date, original, successfulBackup } from './data.ts'
@@ -15,12 +16,22 @@ type RecordedRequest = {
   match?: string
   offset?: string
 }
+type UserQuotaState = {
+  customized?: boolean
+  maxApps?: number
+  totalMemoryMiB?: number
+  usedApps: number
+  allocatedMemoryMiB: number
+  revision: number
+}
 type MockAPI = {
   role: 'superadmin' | 'admin' | 'user' | 'guest'
   network: NetworkView
   networkConflict: boolean
   projects: Project[]
   users: AuthUser[]
+  userAppLimits: Record<string, UserQuotaState>
+  userAppLimitsLoadError: boolean
   delegated: boolean
   requests: RecordedRequest[]
   unexpected: string[]
@@ -65,6 +76,8 @@ export const test = base.extend<{ api: MockAPI }>({
         },
         projects: [structuredClone(original)],
         users: [structuredClone(admin)],
+        userAppLimits: {},
+        userAppLimitsLoadError: false,
         delegated: false,
         requests: [],
         unexpected: [],
@@ -293,6 +306,109 @@ export const test = base.extend<{ api: MockAPI }>({
           if (path.endsWith('/rollback') && method === 'POST') {
             project.deployments = [project.deployments![1], project.deployments![0]]
             return reply(project)
+          }
+        }
+        // resolveUserAppLimits 结合当前角色与模拟配额状态生成超管视图。
+        const resolveUserAppLimits = (member: AuthUser): UserAppLimitsView => {
+          const effectiveRole = member.id === admin.id ? state.role : member.role
+          const role = effectiveRole === 'guest' ? 'user' : effectiveRole
+          const enforced = role === 'user'
+          const saved = state.userAppLimits[member.id] ?? {
+            usedApps: 0,
+            allocatedMemoryMiB: 0,
+            revision: 0,
+          }
+          const customized = enforced && Boolean(saved.customized)
+          return {
+            userId: member.id,
+            email: member.email,
+            role,
+            enforced,
+            customized,
+            ...(enforced
+              ? {
+                  maxApps: customized ? (saved.maxApps ?? 3) : 3,
+                  totalMemoryMiB: customized ? (saved.totalMemoryMiB ?? 1024) : 1024,
+                }
+              : {}),
+            usedApps: saved.usedApps,
+            allocatedMemoryMiB: saved.allocatedMemoryMiB,
+            revision: saved.revision,
+          }
+        }
+        if (path === '/api/users/app-limits' && method === 'GET') {
+          if (state.role !== 'superadmin')
+            return reply({ error: '仅超级管理员可配置应用资源' }, 403)
+          return reply({
+            defaults: { maxApps: 3, totalMemoryMiB: 1024 },
+            users: state.users.map(resolveUserAppLimits),
+          })
+        }
+        if (path.startsWith('/api/users/') && path.endsWith('/app-limits')) {
+          if (state.role !== 'superadmin')
+            return reply({ error: '仅超级管理员可配置应用资源' }, 403)
+          const target = state.users.find((u) => path === `/api/users/${u.id}/app-limits`)
+          if (!target) return reply({ error: '用户不存在' }, 404)
+          const current = resolveUserAppLimits(target)
+          if (method === 'GET')
+            return state.userAppLimitsLoadError
+              ? reply({ error: '用户应用配额暂时不可用' }, 503)
+              : reply(current)
+          if (method === 'PUT') {
+            const input = body as {
+              useDefault?: boolean
+              maxApps?: number
+              totalMemoryMiB?: number
+              expectedRevision?: number
+            }
+            if (!current.enforced)
+              return reply(
+                { error: '管理员和超级管理员仅受实例预算限制，无需单独设置用户配额' },
+                409,
+              )
+            if (input.expectedRevision !== current.revision)
+              return reply({ error: '资源配置已被更新，请刷新后重试' }, 409)
+            const existing = state.userAppLimits[target.id] ?? {
+              usedApps: 0,
+              allocatedMemoryMiB: 0,
+              revision: 0,
+            }
+            if (input.useDefault) {
+              if (existing.customized) {
+                state.userAppLimits[target.id] = {
+                  ...existing,
+                  customized: false,
+                  maxApps: undefined,
+                  totalMemoryMiB: undefined,
+                  revision: existing.revision + 1,
+                }
+              }
+              return reply(resolveUserAppLimits(target))
+            }
+            if (
+              typeof input.maxApps !== 'number' ||
+              typeof input.totalMemoryMiB !== 'number' ||
+              input.maxApps < 1 ||
+              input.maxApps > 100 ||
+              input.totalMemoryMiB < 64 ||
+              input.totalMemoryMiB > 131072
+            ) {
+              return reply({ error: '应用总数须为 1–100，内存总预算须为 64–131072 MiB' }, 400)
+            }
+            if (
+              input.maxApps < current.usedApps ||
+              input.totalMemoryMiB < current.allocatedMemoryMiB
+            ) {
+              return reply({ error: '自定义预算不能低于该用户当前已预留的应用数或内存' }, 409)
+            }
+            state.userAppLimits[target.id] = {
+              ...existing,
+              customized: true,
+              maxApps: input.maxApps,
+              totalMemoryMiB: input.totalMemoryMiB,
+              revision: existing.revision + 1,
+            }
+            return reply(resolveUserAppLimits(target))
           }
         }
         if (path.startsWith('/api/users/') && path.endsWith('/role') && method === 'PUT') {

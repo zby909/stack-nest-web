@@ -70,7 +70,12 @@ export default function DockerApps({
       try {
         const item = detailId ? await getApp(detailId, signal) : null
         const next = item
-          ? { apps: [item], available: item.available, limits: item.limits }
+          ? {
+              apps: [item],
+              available: item.available,
+              limits: item.limits,
+              userLimits: item.userLimits,
+            }
           : await listApps(signal)
         if (!signal.aborted) {
           setResult((current) => ({
@@ -216,11 +221,68 @@ export default function DockerApps({
           </div>
         </div>
       )}
-      {!detail && result?.available && (
-        <p className="mb-3 text-xs text-muted">
-          应用上限 {result.limits.maxApps} 个 · 内存总预算 {result.limits.totalMemoryMiB} MiB
-        </p>
-      )}
+      {!detail && result?.userLimits
+        ? (() => {
+            const personal = result.userLimits
+            const overApps = personal.usedApps > personal.maxApps
+            const overMemory = personal.reservedMemoryMiB > personal.totalMemoryMiB
+            const overQuota = overApps || overMemory
+            return (
+              <section
+                aria-label="我的 Docker 配额"
+                className="mb-4 rounded-xl border border-line bg-panel p-3.5 shadow-sm sm:p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">我的 Docker 配额</h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Tag className="m-0">{personal.customized ? '自定义配额' : '默认配额'}</Tag>
+                    {overQuota && (
+                      <Tag color="warning" className="m-0">
+                        已超额
+                      </Tag>
+                    )}
+                  </div>
+                </div>
+                <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="min-w-0 rounded-lg bg-subtle p-2.5">
+                    <dt className="text-xs text-muted">已用应用</dt>
+                    <dd className="mt-1 text-sm font-semibold">
+                      {personal.usedApps} / {personal.maxApps} 个
+                    </dd>
+                  </div>
+                  <div className="min-w-0 rounded-lg bg-subtle p-2.5">
+                    <dt className="text-xs text-muted">已用内存</dt>
+                    <dd className="mt-1 text-sm font-semibold">
+                      {personal.reservedMemoryMiB} / {personal.totalMemoryMiB} MiB
+                    </dd>
+                  </div>
+                  <div className="min-w-0 rounded-lg bg-subtle p-2.5">
+                    <dt className="text-xs text-muted">全平台共享上限</dt>
+                    <dd className="mt-1 text-sm font-semibold">
+                      最多 {result.limits.maxApps} 个 · {result.limits.totalMemoryMiB} MiB
+                    </dd>
+                  </div>
+                </dl>
+                <p className="mt-2.5 text-xs leading-relaxed text-muted">
+                  已停止、失败和空应用都会占用配额；新建或扩容同时受全平台共享上限限制。
+                </p>
+                {overQuota && (
+                  <Alert
+                    className="mt-3"
+                    type="warning"
+                    showIcon
+                    title="已超出你的配额：已有应用不受影响，可维持原内存更新、降低内存或删除，暂不能新建或增加内存。"
+                  />
+                )}
+              </section>
+            )
+          })()
+        : !detail &&
+          result?.available && (
+            <p className="mb-3 text-xs text-muted">
+              应用上限 {result.limits.maxApps} 个 · 内存总预算 {result.limits.totalMemoryMiB} MiB
+            </p>
+          )}
       {loading && !result ? (
         <div className="grid min-h-48 place-items-center">
           <Spin />
@@ -568,6 +630,8 @@ export default function DockerApps({
           empty={editor.empty}
           target={editor.target}
           maxMemoryMiB={result.limits.maxMemoryMiB}
+          userLimits={result.userLimits}
+          instanceLimits={result.limits}
           onClose={() => setEditor(null)}
           onSaved={(id) => {
             if (editor.empty && !editor.target) navigate('/apps/' + id + '/automation')

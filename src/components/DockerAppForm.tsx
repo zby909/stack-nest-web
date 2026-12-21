@@ -22,7 +22,7 @@ import { environmentPatch, parseEnv, type EnvironmentRow } from '../lib/appEnvir
 import DockerAppEnvironment from './DockerAppEnvironment'
 import { saveApp } from '../api/apps'
 import { formatBytes, getErrorMessage, imageLabel } from '../lib/format'
-import type { AppInput, AppView } from '../types/app'
+import type { AppInput, AppList, AppView, PersonalAppLimits } from '../types/app'
 
 type Values = Omit<AppInput, 'env' | 'envPatch' | 'registry'> & {
   envText?: string
@@ -36,6 +36,8 @@ export default function DockerAppForm({
   empty = false,
   target,
   maxMemoryMiB,
+  userLimits,
+  instanceLimits,
   onClose,
   onSaved,
 }: {
@@ -43,6 +45,8 @@ export default function DockerAppForm({
   empty?: boolean
   target: AppView | null
   maxMemoryMiB: number
+  userLimits?: PersonalAppLimits
+  instanceLimits?: AppList['limits']
   onClose: () => void
   onSaved: (id: string) => void
 }) {
@@ -207,6 +211,22 @@ export default function DockerAppForm({
           ? '先预留域名、应用名额和内存额度。首次部署前不启动容器，可提前创建 Token 交给 AI 上传镜像包。'
           : '支持 Linux amd64 镜像。提交成功后，部署在后台继续。'}
       </p>
+      {userLimits && (
+        <div className="mb-4 rounded-xl bg-subtle p-3 text-xs leading-relaxed text-muted">
+          <p>
+            我的配额：应用 {userLimits.usedApps}/{userLimits.maxApps} 个，内存{' '}
+            {userLimits.reservedMemoryMiB}/{userLimits.totalMemoryMiB} MiB
+            {instanceLimits
+              ? `；全平台共享上限 ${instanceLimits.maxApps} 个 / ${instanceLimits.totalMemoryMiB} MiB。`
+              : '。'}
+          </p>
+          {app &&
+            (userLimits.usedApps > userLimits.maxApps ||
+              userLimits.reservedMemoryMiB > userLimits.totalMemoryMiB) && (
+              <p className="mt-1">当前已超额，维持 {app.memoryMiB} MiB 或调低内存可正常更新。</p>
+            )}
+        </div>
+      )}
       {error && (
         <div ref={feedback}>
           <Alert type="error" showIcon title={error} className="mb-4" />

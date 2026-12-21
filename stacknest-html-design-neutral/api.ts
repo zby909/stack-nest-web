@@ -109,6 +109,44 @@ export const visualAPI: Connect.NextHandleFunction = (request, response, next) =
         canManageSuperAdmins: true,
         invitationLoginUrl: '/__visual/login',
       })
+    case '/api/users/app-limits':
+      return reply({
+        defaults: { maxApps: 3, totalMemoryMiB: 1024 },
+        users: [
+          {
+            userId: owner.id,
+            email: owner.email,
+            role: owner.role,
+            enforced: false,
+            customized: false,
+            usedApps: appList.apps.length,
+            allocatedMemoryMiB: appList.apps.reduce((total, view) => total + view.app.memoryMiB, 0),
+            revision: 0,
+          },
+          {
+            userId: manager.id,
+            email: manager.email,
+            role: manager.role,
+            enforced: false,
+            customized: false,
+            usedApps: 0,
+            allocatedMemoryMiB: 0,
+            revision: 0,
+          },
+          {
+            userId: member.id,
+            email: member.email,
+            role: member.role,
+            enforced: true,
+            customized: false,
+            maxApps: 3,
+            totalMemoryMiB: 1024,
+            usedApps: 0,
+            allocatedMemoryMiB: 0,
+            revision: 0,
+          },
+        ],
+      })
     case '/api/activity':
       return reply(activityPage(url.searchParams))
     case '/api/system':
@@ -137,6 +175,24 @@ export const visualAPI: Connect.NextHandleFunction = (request, response, next) =
       return reply({ totalBytes: 0, images: [] })
   }
   const [, , collection, key, section, extra] = path.split('/')
+  if (!extra && collection === 'users' && section === 'app-limits') {
+    const account = [owner, manager, member].find((item) => item.id === key)
+    if (account) {
+      const enforced = account.role === 'user'
+      const owned = appList.apps.filter((view) => view.app.ownerId === account.id)
+      return reply({
+        userId: account.id,
+        email: account.email,
+        role: account.role,
+        enforced,
+        customized: false,
+        ...(enforced ? { maxApps: 3, totalMemoryMiB: 1024 } : {}),
+        usedApps: owned.length,
+        allocatedMemoryMiB: owned.reduce((total, view) => total + view.app.memoryMiB, 0),
+        revision: 0,
+      })
+    }
+  }
   if (
     !extra &&
     section === 'traffic' &&

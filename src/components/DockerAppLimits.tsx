@@ -77,7 +77,7 @@ export default function DockerAppLimits({
       onOk={() => form.submit()}
     >
       <p className="mb-4 text-sm leading-relaxed text-muted">
-        全实例共用这份预算。保存后新部署按新额度检查，已有容器的资源限制保持原值。
+        全平台共享这份上限；普通用户的个人配额可在“用户邮箱”页逐用户调整。保存后仅影响新部署，已有容器保持原值。
       </p>
       {error && (
         <Alert

@@ -1,10 +1,13 @@
 import UserRoleModal from './UserRoleModal'
 import UserActivityModal from './UserActivityModal'
+import UserAppLimitsModal from './UserAppLimitsModal'
 import { roleLabel } from '../lib/permissions'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import axios from 'axios'
-import { Alert, Button, Checkbox, Form, Input, Modal, Select, Spin } from 'antd'
+import { Alert, Button, Checkbox, Form, Input, Modal, Select, Spin, Tag } from 'antd'
+import { listUserAppLimits } from '../api/apps'
 import { addUser, deleteUser, listUsers } from '../api/users'
+import type { UserAppLimitsView } from '../types/app'
 import type { AuthUser } from '../types/auth'
 
 // UserManagement 允许管理员维护可登录邮箱列表。
@@ -13,11 +16,15 @@ function UserManagement({ user }: { user: AuthUser }) {
     null,
   )
   const [activityTarget, setActivityTarget] = useState<AuthUser | null>(null)
+  const [quotaTarget, setQuotaTarget] = useState<AuthUser | null>(null)
   const [canManageSuperAdmins, setCanManageSuperAdmins] = useState(false)
   const isSuper = user.role === 'superadmin'
   const [addRole, setAddRole] = useState<'user' | 'admin'>('user')
   const [form] = Form.useForm<{ email: string }>()
   const [users, setUsers] = useState<AuthUser[]>([])
+  const [userLimits, setUserLimits] = useState<Record<string, UserAppLimitsView> | null>(null)
+  const [defaultUserLimits, setDefaultUserLimits] = useState({ maxApps: 3, totalMemoryMiB: 1024 })
+  const [limitsError, setLimitsError] = useState('')
   const [addTarget, setAddTarget] = useState<string | null>(null)
   const [addError, setAddError] = useState('')
   const [sendInvitation, setSendInvitation] = useState(false)
@@ -28,12 +35,34 @@ function UserManagement({ user }: { user: AuthUser }) {
   const [error, setError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<AuthUser | null>(null)
 
-  // 从后端刷新当前白名单。
-  const refresh = async () => {
+  // loadUserLimits 仅超管读取成员 Docker 配额；未启用 Docker 应用时静默隐藏入口。
+  const loadUserLimits = useCallback(async () => {
+    if (!isSuper) {
+      setUserLimits(null)
+      setLimitsError('')
+      return
+    }
+    try {
+      const result = await listUserAppLimits()
+      setDefaultUserLimits(result.defaults)
+      setUserLimits(Object.fromEntries(result.users.map((entry) => [entry.userId, entry])))
+      setLimitsError('')
+    } catch (requestError) {
+      if (axios.isAxiosError(requestError) && requestError.response?.status === 503) {
+        setUserLimits(null)
+        setLimitsError('')
+      } else {
+        setLimitsError('用户 Docker 应用配额加载失败，请点击刷新重试。')
+      }
+    }
+  }, [isSuper])
+
+  // 从后端刷新当前白名单及超管可见的用户配额。
+  const refresh = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const result = await listUsers()
+      const [result] = await Promise.all([listUsers(), loadUserLimits()])
       setUsers(result.users)
       setCanManageSuperAdmins(result.canManageSuperAdmins)
       setInvitationLoginUrl(result.invitationLoginUrl ?? '')
@@ -43,11 +72,11 @@ function UserManagement({ user }: { user: AuthUser }) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [loadUserLimits])
 
   useEffect(() => {
     void refresh()
-  }, [])
+  }, [refresh])
 
   // openAddConfirmation 校验邮箱后打开确认弹窗，每次都默认不发送邀请。
   const openAddConfirmation = ({ email }: { email: string }) => {
@@ -77,6 +106,37 @@ function UserManagement({ user }: { user: AuthUser }) {
     try {
       const added = await addUser(addTarget, sendInvitation, addRole)
       setUsers((current) => [...current, isSuper ? { ...added, activeSessions: 0 } : added])
+      setUserLimits((current) =>
+        current
+          ? {
+              ...current,
+              [added.id]:
+                added.role === 'user'
+                  ? {
+                      userId: added.id,
+                      email: added.email,
+                      role: added.role,
+                      enforced: true,
+                      customized: false,
+                      maxApps: defaultUserLimits.maxApps,
+                      totalMemoryMiB: defaultUserLimits.totalMemoryMiB,
+                      usedApps: 0,
+                      allocatedMemoryMiB: 0,
+                      revision: 0,
+                    }
+                  : {
+                      userId: added.id,
+                      email: added.email,
+                      role: added.role,
+                      enforced: false,
+                      customized: false,
+                      usedApps: 0,
+                      allocatedMemoryMiB: 0,
+                      revision: 0,
+                    },
+            }
+          : current,
+      )
       form.resetFields()
       setAddTarget(null)
       setSendInvitation(false)
@@ -120,6 +180,7 @@ function UserManagement({ user }: { user: AuthUser }) {
       await deleteUser(deleteTarget.id)
       setUsers((current) => current.filter((item) => item.id !== deleteTarget.id))
       setDeleteTarget(null)
+      if (isSuper) void loadUserLimits()
     } catch {
       setError('删除邮箱失败，请重试。')
     } finally {
@@ -156,6 +217,16 @@ function UserManagement({ user }: { user: AuthUser }) {
           title={error}
           closable
           onClose={() => setError('')}
+        />
+      )}
+      {limitsError && (
+        <Alert
+          className="mt-4"
+          type="warning"
+          showIcon
+          title={limitsError}
+          closable
+          onClose={() => setLimitsError('')}
         />
       )}
       {notice && (
@@ -205,83 +276,125 @@ function UserManagement({ user }: { user: AuthUser }) {
         </div>
       ) : (
         <div className="mt-5 divide-y divide-line overflow-hidden rounded-xl border border-line">
-          {users.map((member) => (
-            <div
-              className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between"
-              key={member.id}
-            >
-              <div className="min-w-0 flex-1">
-                <strong className="block text-sm break-all" title={member.email}>
-                  {member.email}
-                </strong>
-                <span className="mt-1 block text-xs text-dim">
-                  {roleLabel(member)} · {new Date(member.createdAt).toLocaleDateString('zh-CN')}{' '}
-                  加入
-                  {member.id === user.id && ' · 我'}
-                  {member.roleProtected && ' · 部署指定'}
-                </span>
-                {member.activeSessions !== undefined && (
-                  <span className="mt-1 block text-xs leading-relaxed text-muted">
-                    {member.lastLoginAt
-                      ? `最近登录 ${new Date(member.lastLoginAt).toLocaleString('zh-CN')}`
-                      : '暂无登录记录'}
-                    {' · '}有效会话 {member.activeSessions}
+          {users.map((member) => {
+            const quota = isSuper ? userLimits?.[member.id] : undefined
+            const overQuota =
+              !!quota?.enforced &&
+              (quota.usedApps > (quota.maxApps ?? defaultUserLimits.maxApps) ||
+                quota.allocatedMemoryMiB >
+                  (quota.totalMemoryMiB ?? defaultUserLimits.totalMemoryMiB))
+            return (
+              <div
+                className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                key={member.id}
+              >
+                <div className="min-w-0 flex-1">
+                  <strong className="block text-sm break-all" title={member.email}>
+                    {member.email}
+                  </strong>
+                  <span className="mt-1 block text-xs text-dim">
+                    {roleLabel(member)} · {new Date(member.createdAt).toLocaleDateString('zh-CN')}{' '}
+                    加入
+                    {member.id === user.id && ' · 我'}
+                    {member.roleProtected && ' · 部署指定'}
                   </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2 lg:justify-end">
-                <Button
-                  className="h-11 sm:h-8"
-                  disabled={saving}
-                  onClick={() => setActivityTarget(member)}
-                >
-                  活动记录
-                </Button>
-                {isSuper && !member.roleProtected && member.id !== user.id && (
-                  <>
-                    {canManageSuperAdmins && member.role !== 'user' && (
-                      <Button
-                        className="h-11 sm:h-8"
-                        disabled={saving}
-                        onClick={() =>
-                          setRoleChange({
-                            target: member,
-                            role: member.role === 'admin' ? 'superadmin' : 'admin',
-                          })
-                        }
-                      >
-                        {member.role === 'admin' ? '设为超管' : '撤销超管'}
-                      </Button>
-                    )}
-                    {member.role !== 'superadmin' && (
-                      <Button
-                        className="h-11 sm:h-8"
-                        disabled={saving}
-                        onClick={() =>
-                          setRoleChange({
-                            target: member,
-                            role: member.role === 'user' ? 'admin' : 'user',
-                          })
-                        }
-                      >
-                        {member.role === 'user' ? '设为管理员' : '撤销管理员'}
-                      </Button>
-                    )}
-                  </>
-                )}
-                {member.role === 'user' && (
+                  {member.activeSessions !== undefined && (
+                    <span className="mt-1 block text-xs leading-relaxed text-muted">
+                      {member.lastLoginAt
+                        ? `最近登录 ${new Date(member.lastLoginAt).toLocaleString('zh-CN')}`
+                        : '暂无登录记录'}
+                      {' · '}有效会话 {member.activeSessions}
+                    </span>
+                  )}
+                  {quota && (
+                    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-muted">
+                      {quota.enforced ? (
+                        <>
+                          <span>
+                            Docker 配额：{quota.customized ? '自定义' : '默认'}（{quota.maxApps} 个
+                            / {quota.totalMemoryMiB} MiB）
+                          </span>
+                          <span>
+                            已用 {quota.usedApps} 个 / {quota.allocatedMemoryMiB} MiB
+                          </span>
+                          {overQuota && (
+                            <Tag color="warning" className="m-0">
+                              已超额
+                            </Tag>
+                          )}
+                        </>
+                      ) : (
+                        <span>
+                          Docker 配额：仅受全平台上限限制 · 已用 {quota.usedApps} 个 /{' '}
+                          {quota.allocatedMemoryMiB} MiB
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 lg:justify-end">
                   <Button
-                    danger
-                    className="h-11 shrink-0 sm:h-8"
+                    className="h-11 sm:h-8"
                     disabled={saving}
-                    onClick={() => setDeleteTarget(member)}
+                    onClick={() => setActivityTarget(member)}
                   >
-                    移除
+                    活动记录
                   </Button>
-                )}
+                  {isSuper && userLimits !== null && member.role === 'user' && (
+                    <Button
+                      className="h-11 sm:h-8"
+                      disabled={saving}
+                      onClick={() => setQuotaTarget(member)}
+                    >
+                      应用配额
+                    </Button>
+                  )}
+                  {isSuper && !member.roleProtected && member.id !== user.id && (
+                    <>
+                      {canManageSuperAdmins && member.role !== 'user' && (
+                        <Button
+                          className="h-11 sm:h-8"
+                          disabled={saving}
+                          onClick={() =>
+                            setRoleChange({
+                              target: member,
+                              role: member.role === 'admin' ? 'superadmin' : 'admin',
+                            })
+                          }
+                        >
+                          {member.role === 'admin' ? '设为超管' : '撤销超管'}
+                        </Button>
+                      )}
+                      {member.role !== 'superadmin' && (
+                        <Button
+                          className="h-11 sm:h-8"
+                          disabled={saving}
+                          onClick={() =>
+                            setRoleChange({
+                              target: member,
+                              role: member.role === 'user' ? 'admin' : 'user',
+                            })
+                          }
+                        >
+                          {member.role === 'user' ? '设为管理员' : '撤销管理员'}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {member.role === 'user' && (
+                    <Button
+                      danger
+                      className="h-11 shrink-0 sm:h-8"
+                      disabled={saving}
+                      onClick={() => setDeleteTarget(member)}
+                    >
+                      移除
+                    </Button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
       {activityTarget && (
@@ -289,6 +402,23 @@ function UserManagement({ user }: { user: AuthUser }) {
           member={activityTarget}
           canViewLogins={isSuper || activityTarget.id === user.id}
           onClose={() => setActivityTarget(null)}
+        />
+      )}
+      {quotaTarget && (
+        <UserAppLimitsModal
+          target={quotaTarget}
+          defaults={defaultUserLimits}
+          onClose={() => setQuotaTarget(null)}
+          onSaved={(updated, reset) => {
+            setUserLimits((current) => ({ ...(current ?? {}), [updated.userId]: updated }))
+            setQuotaTarget(null)
+            setNotice({
+              type: 'success',
+              text: reset
+                ? `已恢复 ${updated.email} 的 Docker 应用配额为默认（${updated.maxApps} 个 / ${updated.totalMemoryMiB} MiB）。`
+                : `已更新 ${updated.email} 的 Docker 应用配额为 ${updated.maxApps} 个 / ${updated.totalMemoryMiB} MiB。`,
+            })
+          }}
         />
       )}
       {roleChange && (
@@ -306,6 +436,7 @@ function UserManagement({ user }: { user: AuthUser }) {
               type: 'success',
               text: `${updated.email} 已设为${roleLabel(updated)}，原登录会话已撤销。`,
             })
+            if (isSuper) void loadUserLimits()
           }}
         />
       )}

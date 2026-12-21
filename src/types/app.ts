@@ -40,6 +40,32 @@ export type AppLimitsView = {
   allocatedMemoryMiB: number
   maxTotalMemoryMiB: number
 }
+export type PersonalAppLimits = {
+  maxApps: number
+  totalMemoryMiB: number
+  usedApps: number
+  reservedMemoryMiB: number
+  customized: boolean
+}
+export type UserAppLimitsView = {
+  userId: string
+  email: string
+  role: 'superadmin' | 'admin' | 'user'
+  enforced: boolean
+  customized: boolean
+  maxApps?: number
+  totalMemoryMiB?: number
+  usedApps: number
+  allocatedMemoryMiB: number
+  revision: number
+}
+export type UserAppLimitsList = {
+  defaults: { maxApps: number; totalMemoryMiB: number }
+  users: UserAppLimitsView[]
+}
+export type UserAppLimitsUpdate =
+  | { useDefault: true; expectedRevision: number }
+  | { maxApps: number; totalMemoryMiB: number; expectedRevision: number }
 export type DiskArea = {
   usedBytes?: number
   limitBytes?: number
@@ -72,6 +98,7 @@ export type AppList = {
   apps: AppView[]
   available: boolean
   limits: { maxApps: number; totalMemoryMiB: number; maxMemoryMiB: number }
+  userLimits?: PersonalAppLimits
 }
 export type AppInput = {
   empty?: boolean
