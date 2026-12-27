@@ -11,30 +11,40 @@ export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
       aria-label="应用自动部署"
     >
       <h2 className="mb-3 text-base font-semibold break-all">{app.name} · 自动部署</h2>
-      {local ? (
-        <p className="mb-3 text-sm leading-relaxed text-muted">
-          在下方创建镜像包 Token，把私有文件路径和部署说明交给 AI。应用需监听 0.0.0.0:{app.port}。
-          {app.healthPath && '健康检查路径为 ' + app.healthPath + '。'}
-        </p>
-      ) : (
-        <>
-          <p className="mb-3 text-sm leading-relaxed text-muted">
-            先在 CI 构建并推送镜像，再调用 CLI。默认等待部署及健康检查完成，失败会让工作流返回失败。
-          </p>
-          <pre className="mb-3 overflow-x-auto rounded-lg bg-subtle p-3 text-xs">
-            <code>stacknest-deploy app deploy --image 仓库@sha256:镜像摘要</code>
+      <p className="mb-3 text-sm leading-relaxed text-muted">
+        选择 Token 允许的镜像来源，每次部署使用其中一种。应用需监听 0.0.0.0:{app.port}。
+        {app.healthPath && <span className="break-all">健康检查路径为 {app.healthPath}。</span>}
+      </p>
+      <div className="mb-3 grid gap-3 lg:grid-cols-2">
+        <div className="min-w-0 rounded-lg bg-subtle p-3">
+          <h3 className="text-sm font-medium">本地镜像包</h3>
+          <pre className="my-2 text-xs break-all whitespace-pre-wrap">
+            <code>
+              {'docker save -o app.tar app:v1\nstacknest-deploy app deploy --file app.tar'}
+            </code>
           </pre>
-          <p className="mb-5 text-xs leading-relaxed text-muted">
-            GitHub Actions 配置管理端地址 STACKNEST_URL，并将下方创建的应用 Token 存为 Secret
-            STACKNEST_DEPLOY_TOKEN。 私有镜像的拉取凭据仍在后台配置。更新不回退应用数据库。
+          <p className="text-xs leading-relaxed text-muted">
+            上传单个 Linux amd64 镜像。
+            {!local && '切换到镜像包时会清除已保存的拉取凭据。'}
           </p>
-        </>
-      )}
-      {local && (
-        <pre className="mb-3 overflow-x-auto rounded-lg bg-subtle p-3 text-xs">
-          <code>{'docker save -o app.tar app:v1\nstacknest-deploy app deploy --file app.tar'}</code>
-        </pre>
-      )}
+        </div>
+        <div className="min-w-0 rounded-lg bg-subtle p-3">
+          <h3 className="text-sm font-medium">仓库镜像</h3>
+          <pre className="my-2 text-xs break-all whitespace-pre-wrap">
+            <code>stacknest-deploy app deploy --image 仓库:标签</code>
+          </pre>
+          <p className="text-xs leading-relaxed text-muted">
+            {local
+              ? '选择「仓库镜像」或「两者均可」即可首次指定公开仓库镜像，之后仅限同一仓库更新。'
+              : '只能更新同一仓库的标签或摘要。私有镜像的拉取凭据在后台配置。'}
+          </p>
+        </div>
+      </div>
+      <p className="mb-5 text-xs leading-relaxed text-muted">
+        GitHub Actions 中用 <code>STACKNEST_URL</code> 指定管理端地址，将 Token 保存为 Secret{' '}
+        <code className="break-all">STACKNEST_DEPLOY_TOKEN</code>。CLI
+        默认等待健康检查完成，更新失败不会回退应用数据。
+      </p>
       <DeployTokens
         archive={local}
         resource={app.id}

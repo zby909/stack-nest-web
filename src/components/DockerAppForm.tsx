@@ -208,7 +208,7 @@ export default function DockerAppForm({
     >
       <p className="mb-4 text-sm text-muted">
         {empty
-          ? '先预留域名、应用名额和内存额度。首次部署前不启动容器，可提前创建 Token 交给 AI 上传镜像包。'
+          ? '先预留域名、应用名额和内存额度。首次部署前不启动容器。创建 Token 后可上传本地镜像包，也可指定公开仓库镜像。'
           : '支持 Linux amd64 镜像。提交成功后，部署在后台继续。'}
       </p>
       {userLimits && (

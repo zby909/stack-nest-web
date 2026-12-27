@@ -37,6 +37,7 @@ test('项目部署 Token 默认仅预览且不持久保存明文', async ({ page
   await page.getByRole('button', { name: '创建部署 Token' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('checkbox', { name: '允许正式发布' })).not.toBeChecked()
+  await expect(dialog.getByText('镜像来源', { exact: true })).toHaveCount(0)
   await dialog.getByLabel('用途名称').fill('本机 AI')
   await dialog.getByRole('button', { name: /^创\s*建$/ }).click()
   await expect(dialog.getByRole('textbox', { name: '部署 Token' })).toHaveValue(secret)

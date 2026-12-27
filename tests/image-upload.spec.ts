@@ -188,9 +188,16 @@ test('空 Docker 应用无需镜像即可交给 AI 部署', async ({ page, hasTo
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ image: '', empty: true, port: 3000 })
   await expect(page.getByRole('button', { name: '创建部署 Token' })).toBeEnabled()
+  await expect(page.getByText(/stacknest-deploy app deploy --image/)).toBeVisible()
   await activateControl(page.getByRole('button', { name: '交给 AI 部署' }), hasTouch)
-  await expect(page.getByLabel('AI 部署说明')).toHaveValue(/docker save.*app deploy --file/)
-  await expect(page.getByLabel('AI 部署说明')).toHaveValue(new RegExp(id))
+  await waitForDialog(dialog)
+  const instructions = dialog.getByLabel('AI 部署说明')
+  await expect(instructions).toHaveValue(/docker save.*app deploy --file/)
+  await activateControl(dialog.getByText('仓库镜像', { exact: true }), hasTouch)
+  await expect(instructions).toHaveValue(/app deploy --image.*公开仓库镜像/)
+  await expect(instructions).not.toHaveValue(/--file/)
+  await expect(instructions).toHaveValue(new RegExp(id))
+  expect(writes).toHaveLength(1)
 })
 
 // 首次失败没有可启动的镜像，空应用无须等待运行器上线才能删除。

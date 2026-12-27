@@ -7,6 +7,7 @@ import {
   Form,
   Input,
   Modal,
+  Radio,
   Select,
   Spin,
   Tag,
@@ -17,12 +18,77 @@ import {
   listDeployTokens,
   revokeDeployToken,
   type DeployToken,
+  type ImageSource,
   type TokenInput,
 } from '../api/deployTokens'
 import { getErrorMessage } from '../lib/format'
 import type { ReactNode } from 'react'
 
-// DeployTokens 共用一次性凭据展示；应用凭据须明确确认正式部署权限。
+const sourceButtonClass =
+  'inline-flex h-11 items-center justify-center px-1 text-xs sm:h-8 sm:text-sm'
+const sourceLabels: Record<ImageSource, string> = {
+  archive: '仅本地镜像包',
+  registry: '仅仓库镜像',
+  both: '镜像包 + 仓库镜像',
+}
+
+// AppTokenSource 根据实际部署方式说明授权范围，不改变应用当前的镜像来源。
+function AppTokenSource({ archive, disabled }: { archive: boolean; disabled: boolean }) {
+  const defaultSource = archive ? 'archive' : 'registry'
+  const source = Form.useWatch('imageSource') ?? defaultSource
+  return (
+    <Form.Item
+      name="imageSource"
+      label="镜像来源"
+      initialValue={defaultSource}
+      preserve={false}
+      rules={[{ required: true, message: '请选择镜像来源' }]}
+      extra={
+        <div className="mt-1 space-y-1 text-xs leading-relaxed text-muted">
+          {source !== 'registry' && (
+            <p>
+              <code>--file</code> 上传本地镜像包。
+              {!archive && '切换到镜像包时会清除已保存的拉取凭据。'}
+            </p>
+          )}
+          {source !== 'archive' && (
+            <p>
+              <code>--image</code>{' '}
+              {archive
+                ? '可首次指定公开仓库镜像，之后仅限同一仓库更新。'
+                : '仅可更新同一仓库的标签或摘要。'}
+            </p>
+          )}
+        </div>
+      }
+    >
+      <Radio.Group block buttonStyle="solid" aria-label="镜像来源" disabled={disabled}>
+        <Radio.Button value="archive" className={sourceButtonClass}>
+          本地镜像包
+        </Radio.Button>
+        <Radio.Button value="registry" className={sourceButtonClass}>
+          仓库镜像
+        </Radio.Button>
+        <Radio.Button value="both" className={sourceButtonClass}>
+          两者均可
+        </Radio.Button>
+      </Radio.Group>
+    </Form.Item>
+  )
+}
+
+// AppTokenScope 仅旧版 Token 依赖当前应用的镜像来源。
+function AppTokenScope({ token, archive }: { token: DeployToken; archive: boolean }) {
+  if (token.imageSource) return <Tag>{sourceLabels[token.imageSource]}</Tag>
+  return (
+    <>
+      <Tag>{token.canUploadImage ? '镜像包' : '更新镜像'}</Tag>
+      {!!token.canUploadImage !== archive && <Tag>与当前镜像来源不匹配</Tag>}
+    </>
+  )
+}
+
+// DeployTokens 共用一次性凭据展示，应用凭据须明确确认正式部署权限。
 export default function DeployTokens({
   resource,
   projectId,
@@ -84,6 +150,7 @@ export default function DeployTokens({
           projectId,
           expiresInDays: values.expiresInDays,
           canPublish: !isApp && !!values.canPublish,
+          imageSource: values.imageSource,
         },
         kind,
       )
@@ -146,11 +213,9 @@ export default function DeployTokens({
         <div className="min-w-0">
           <h3 className="text-sm font-medium">自动部署</h3>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            {archive
-              ? '本应用的镜像包 Token 可直接上传并正式部署。仅交给你信任的 AI 或脚本。'
-              : isApp
-                ? '让 GitHub Actions 或本机 CLI 更新镜像版本。Token 可直接部署正式应用，仅限此应用，最多保留 10 个。'
-                : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
+            {isApp
+              ? 'Token 可直接部署正式应用，仅限此应用，最多保留 10 个。请按需授权镜像来源。'
+              : '让本机脚本、AI 或 GitHub Actions 上传新预览。每个 Token 仅用于本项目，最多保留 10 个。'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -177,11 +242,9 @@ export default function DeployTokens({
           查看命令行与 GitHub Actions 教程 ↗
         </a>
         <span>
-          {archive
-            ? ' · 使用 CLI v1.5.0 或更新版本，上传 docker save 导出的 .tar。'
-            : isApp
-              ? ' · 仅更新同一镜像仓库，沿用端口、环境变量、资源和数据目录。'
-              : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
+          {isApp
+            ? ' · 部署沿用端口、环境变量、资源和数据目录。'
+            : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
         </span>
       </p>
       {error && !open && (
@@ -203,16 +266,11 @@ export default function DeployTokens({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium break-all">{token.name}</span>
-                  <Tag>
-                    {isApp
-                      ? token.canUploadImage
-                        ? '镜像包'
-                        : '更新镜像'
-                      : token.canPublish
-                        ? '预览 + 正式发布'
-                        : '仅预览'}
-                  </Tag>
-                  {isApp && !!token.canUploadImage !== archive && <Tag>与当前镜像来源不匹配</Tag>}
+                  {isApp ? (
+                    <AppTokenScope token={token} archive={archive} />
+                  ) : (
+                    <Tag>{token.canPublish ? '预览 + 正式发布' : '仅预览'}</Tag>
+                  )}
                   {Date.parse(token.expiresAt) <= checkedAt && <Tag color="default">已过期</Tag>}
                 </div>
                 <p className="mt-2 text-xs break-all text-muted">
@@ -299,6 +357,7 @@ export default function DeployTokens({
                 ]}
               />
             </Form.Item>
+            {isApp && <AppTokenSource archive={archive} disabled={creating} />}
             {isApp ? (
               <Form.Item
                 name="confirmDeploy"
@@ -320,11 +379,9 @@ export default function DeployTokens({
               </Form.Item>
             )}
             <p className="mb-4 text-xs leading-relaxed text-muted">
-              {archive
-                ? '持有者可上传本地镜像，在此应用内运行程序并访问应用数据。仅交给你信任的部署流程。'
-                : isApp
-                  ? '持有者可以更换此应用的镜像版本，执行真实程序并访问应用数据。仅交给你信任的部署流程。'
-                  : '默认只能上传预览。勾选后脚本可通过单独的发布命令更新正式站点，无需再登录后台确认。'}
+              {isApp
+                ? '持有者可在此应用内运行程序并访问应用数据。仅交给你信任的部署流程。'
+                : '默认只能上传预览。勾选后脚本可通过单独的发布命令更新正式站点，无需再登录后台确认。'}
             </p>
             {error && <Alert className="mb-4" type="error" showIcon title={error} />}
             <Button type="primary" htmlType="submit" loading={creating}>

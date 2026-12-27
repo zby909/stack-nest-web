@@ -1,6 +1,6 @@
 import { http } from '../lib/http'
 import type { DeployToken, TokenInput } from '../types/deployToken'
-export type { DeployToken, TokenInput } from '../types/deployToken'
+export type { DeployToken, ImageSource, TokenInput } from '../types/deployToken'
 
 // tokenPath 统一编码项目标识，凭据管理使用现有登录会话。
 function tokenPath(resource: string, kind: 'project' | 'app') {
@@ -17,13 +17,17 @@ export async function listDeployTokens(
   return data.tokens
 }
 
-// createDeployToken 创建指定权限的项目凭据，仅本次响应包含原文。
+// createDeployToken 按资源类型提交各自的授权字段，仅本次响应包含原文。
 export async function createDeployToken(
   resource: string,
   input: TokenInput & { projectId?: string },
   kind: 'project' | 'app' = 'project',
 ) {
-  const body = kind === 'app' ? { name: input.name, expiresInDays: input.expiresInDays } : input
+  const { name, expiresInDays, imageSource, projectId, canPublish } = input
+  const body =
+    kind === 'app'
+      ? { name, expiresInDays, imageSource }
+      : { name, expiresInDays, canPublish, projectId }
   const { data } = await http.post<{ token: DeployToken; secret: string }>(
     tokenPath(resource, kind),
     body,
