@@ -389,7 +389,11 @@ export default function DockerApps({
                     <span>端口 {app.port}</span>
                     <span>内存上限 {app.memoryMiB} MiB</span>
                     <span>CPU 上限 {app.cpus} 核</span>
-                    <span className="break-all">数据目录：{app.dataPath || '未启用'}</span>
+                    <span className="break-all">
+                      数据目录：
+                      {[app.dataPath, ...(app.extraDataPaths ?? [])].filter(Boolean).join('、') ||
+                        '未启用'}
+                    </span>
                   </div>
                 )}
                 {!empty && (
@@ -397,6 +401,14 @@ export default function DockerApps({
                     <DockerAppProgress view={view} />
                     <DockerAppRuntime view={view} compact={!detail} />
                     {detail && <DockerAppDisk view={view} />}
+                    {detail && (app.hasCmd || app.hasEntrypoint) && (
+                      <span>
+                        已自定义
+                        {[app.hasEntrypoint && '入口命令', app.hasCmd && '启动参数']
+                          .filter(Boolean)
+                          .join('和')}
+                      </span>
+                    )}
                     {detail && <AppDataExport id={app.id} path={app.dataPath} />}
                     {detail && <TrafficSummary kind="apps" id={app.id} />}
                   </>

@@ -19,15 +19,41 @@ import {
   type UploadSession,
 } from '../api/uploads'
 import { environmentPatch, parseEnv, type EnvironmentRow } from '../lib/appEnvironment'
+import DockerRunImport from './DockerRunImport'
+import DockerImageCheck from './DockerImageCheck'
+import type { ParsedDockerRun } from '../lib/dockerRun'
 import DockerAppEnvironment from './DockerAppEnvironment'
 import { saveApp } from '../api/apps'
 import { formatBytes, getErrorMessage, imageLabel } from '../lib/format'
 import type { AppInput, AppList, AppView, PersonalAppLimits } from '../types/app'
 
 type Values = Omit<AppInput, 'env' | 'envPatch' | 'registry'> & {
+  extraText?: string
+  cmdText?: string
+  entryText?: string
   envText?: string
   registryUsername?: string
   registryPassword?: string
+}
+
+// argv 留空沿用原设置，空数组恢复默认值，拒绝自动分词。
+function argv(value?: string): string[] | undefined {
+  if (!value?.trim()) return undefined
+  const invalid = new Error('启动命令和参数须为 JSON 字符串数组，例如 ["--port","8080"]。')
+  let args: unknown
+  try {
+    args = JSON.parse(value)
+  } catch {
+    throw invalid
+  }
+  if (
+    !Array.isArray(args) ||
+    args.length > 128 ||
+    args.some((v) => typeof v !== 'string' || v.includes('\0')) ||
+    (args.length && !args[0].trim())
+  )
+    throw invalid
+  return args
 }
 
 // DockerAppForm 每次打开都重新创建，关闭时销毁未提交的敏感值。
@@ -51,6 +77,26 @@ export default function DockerAppForm({
   onSaved: (id: string) => void
 }) {
   const [form] = Form.useForm<Values>()
+  const maxCPUs = instanceLimits?.maxCPUs ?? 1
+  const image = Form.useWatch('image', form)
+  // applyRun 只在创建时覆盖导入相关字段，清空旧的仓库凭据。
+  const applyRun = (data: ParsedDockerRun) => {
+    form.setFieldsValue({
+      image: data.image,
+      port: data.port ?? 3000,
+      dataPath: data.dataPath ?? '',
+      extraText: data.extraDataPaths?.join('\n') ?? '',
+      envText: Object.entries(data.env)
+        .map(([k, v]) => k + '=' + v)
+        .join('\n'),
+      cmdText: JSON.stringify(data.cmd) ?? '',
+      entryText: JSON.stringify(data.entrypoint) ?? '',
+      registryUsername: '',
+      registryPassword: '',
+      ...(data.cpus === undefined ? {} : { cpus: data.cpus }),
+      ...(data.memoryMiB === undefined ? {} : { memoryMiB: data.memoryMiB }),
+    })
+  }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const replacing = Form.useWatch('replaceEnv', form)
@@ -111,17 +157,45 @@ export default function DockerAppForm({
     setSaving(true)
     setError('')
     try {
-      const { envText, registryUsername, registryPassword, ...fields } = values
+      const {
+        extraText,
+        cmdText,
+        entryText,
+        envText,
+        registryUsername,
+        registryPassword,
+        ...fields
+      } = values
       if (!fromFile && fields.clearRegistry && (registryUsername || registryPassword))
         throw new Error('不能同时填写并清除仓库凭据。')
       if (!fromFile && !!registryUsername !== !!registryPassword)
         throw new Error('请同时填写仓库用户名与密码 / 令牌。')
+      const extras = (extraText ?? '')
+        .split(/\r?\n/)
+        .map((v) => v.trim())
+        .filter(Boolean)
+      const dirs = [fields.dataPath?.trim() ?? '', ...extras]
+      if (
+        dirs.length > 8 ||
+        dirs.some(
+          (dir, i) =>
+            (!dir && dirs.length > 1) ||
+            (dir && !dir.startsWith('/')) ||
+            dirs
+              .slice(0, i)
+              .some((v) => (v + '/').startsWith(dir + '/') || (dir + '/').startsWith(v + '/')),
+        )
+      )
+        throw new Error('请先填写主目录，最多 8 个绝对路径，不能重复或相互嵌套。')
       const input: AppInput = {
         ...fields,
         empty: empty || undefined,
         image: empty ? '' : fromFile ? (reuse && !file ? app.image : '') : fields.image,
         slug: app?.slug ?? fields.slug,
-        dataPath: fields.dataPath ?? '',
+        dataPath: dirs[0] ?? '',
+        extraDataPaths: extras.length || app?.extraDataPaths?.length ? extras : undefined,
+        cmd: argv(cmdText),
+        entrypoint: argv(entryText),
         healthPath: fields.healthPath ?? '',
         startupTimeoutSeconds: fields.startupTimeoutSeconds ?? app?.startupTimeoutSeconds ?? 60,
         env: !app || fields.replaceEnv ? parseEnv(envText ?? '') : {},
@@ -241,8 +315,9 @@ export default function DockerAppForm({
           slug: app?.slug ?? '',
           image: isArchive ? '' : (app?.image ?? ''),
           port: app?.port ?? 3000,
-          memoryMiB: app?.memoryMiB ?? 256,
-          cpus: app?.cpus ?? 0.5,
+          memoryMiB: app?.memoryMiB ?? Math.min(256, maxMemoryMiB),
+          cpus: app?.cpus ?? Math.min(0.5, maxCPUs),
+          extraText: app?.extraDataPaths?.join('\n') ?? '',
           dataPath: app?.dataPath ?? '',
           healthPath: app?.healthPath ?? '',
           startupTimeoutSeconds: app?.startupTimeoutSeconds ?? 60,
@@ -250,6 +325,11 @@ export default function DockerAppForm({
           clearRegistry: false,
         }}
       >
+        {!empty && !app && !fromFile && (
+          <div className="mb-3">
+            <DockerRunImport onApply={applyRun} />
+          </div>
+        )}
         <Form.Item
           name="name"
           label="应用名称"
@@ -373,6 +453,28 @@ export default function DockerAppForm({
             )}
           </>
         )}
+        {!empty && (!fromFile || file) && (
+          <DockerImageCheck
+            key={fromFile ? 'file' : image}
+            file={fromFile ? file : undefined}
+            image={fromFile ? '' : image}
+            credentials={() => ({
+              username: form.getFieldValue('registryUsername'),
+              password: form.getFieldValue('registryPassword'),
+            })}
+            onPort={(port) => form.setFieldValue('port', port)}
+            onVolumes={(volumes) => {
+              const existing = [
+                form.getFieldValue('dataPath') ?? '',
+                ...(form.getFieldValue('extraText') ?? '').split('\n'),
+              ]
+                .map((v) => v.trim())
+                .filter(Boolean)
+              const merged = Array.from(new Set([...existing, ...volumes]))
+              form.setFieldsValue({ dataPath: merged[0], extraText: merged.slice(1).join('\n') })
+            }}
+          />
+        )}
         <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-3">
           <Form.Item name="port" label="容器端口" rules={[{ required: true }]}>
             <InputNumber min={1} max={65535} precision={0} className="w-full" />
@@ -392,8 +494,20 @@ export default function DockerAppForm({
           >
             <InputNumber min={64} max={maxMemoryMiB} step={64} precision={0} className="w-full" />
           </Form.Item>
-          <Form.Item name="cpus" label="CPU 上限 (核)" rules={[{ required: true }]}>
-            <InputNumber min={0.1} max={1} step={0.1} precision={1} className="w-full" />
+          <Form.Item
+            name="cpus"
+            label="CPU 上限 (核)"
+            rules={[
+              {
+                required: true,
+                type: 'number',
+                min: 0.1,
+                max: maxCPUs,
+                message: 'CPU 须为 0.1–' + maxCPUs + ' 核',
+              },
+            ]}
+          >
+            <InputNumber min={0.1} max={maxCPUs} step={0.1} className="w-full" />
           </Form.Item>
         </div>
         <Form.Item
@@ -413,9 +527,20 @@ export default function DockerAppForm({
         <Form.Item
           name="dataPath"
           label="持久化目录（可选）"
-          extra="例如 /app/data。仅此目录在更新和重建后保留；永久删除应用会删除数据。"
+          extra="主目录沿用原数据。所有目录共享磁盘配额，永久删除应用时一并删除。"
         >
           <Input autoComplete="off" placeholder="/app/data" />
+        </Form.Item>
+        <Form.Item
+          name="extraText"
+          label="附加持久化目录"
+          extra="每行一个容器路径，最多 7 个。改名会使用新目录，恢复原路径可找回原数据。"
+        >
+          <Input.TextArea
+            autoSize={{ minRows: 1, maxRows: 7 }}
+            placeholder="/app/uploads"
+            autoComplete="off"
+          />
         </Form.Item>
         {app && (
           <Form.Item name="replaceEnv" valuePropName="checked">
@@ -444,17 +569,39 @@ export default function DockerAppForm({
               label: '高级设置',
               forceRender: true,
               children: (
-                <Form.Item
-                  name="startupTimeoutSeconds"
-                  label="启动等待时间（秒）"
-                  extra="30–300 秒，默认 60 秒。适合首次初始化较慢的应用；进程退出或内存不足仍会提前失败。"
-                  rules={[
-                    { required: true, message: '请输入启动等待时间' },
-                    { type: 'integer', min: 30, max: 300, message: '启动等待时间须为 30–300 秒' },
-                  ]}
-                >
-                  <InputNumber min={30} max={300} step={30} precision={0} className="w-full" />
-                </Form.Item>
+                <>
+                  <Form.Item
+                    name="startupTimeoutSeconds"
+                    label="启动等待时间（秒）"
+                    extra="30–300 秒，默认 60 秒。适合首次初始化较慢的应用；进程退出或内存不足仍会提前失败。"
+                    rules={[
+                      { required: true, message: '请输入启动等待时间' },
+                      { type: 'integer', min: 30, max: 300, message: '启动等待时间须为 30–300 秒' },
+                    ]}
+                  >
+                    <InputNumber min={30} max={300} step={30} precision={0} className="w-full" />
+                  </Form.Item>
+                  <Form.Item
+                    name="entryText"
+                    label="入口命令（Entrypoint）"
+                    extra="按 JSON 数组填写。留空保留原配置，输入 [] 恢复镜像默认。"
+                  >
+                    <Input
+                      autoComplete="off"
+                      placeholder={app?.hasEntrypoint ? '已自定义，留空保留' : '["/app/server"]'}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="cmdText"
+                    label="启动参数（Cmd）"
+                    extra="逐项传递，不自动添加 shell。请勿在启动命令或参数中放密钥。"
+                  >
+                    <Input
+                      autoComplete="off"
+                      placeholder={app?.hasCmd ? '已自定义，留空保留' : '["--port","8080"]'}
+                    />
+                  </Form.Item>
+                </>
               ),
             },
             ...(fromFile || empty

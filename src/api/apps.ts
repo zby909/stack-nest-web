@@ -25,6 +25,29 @@ export async function getApp(id: string, signal?: AbortSignal) {
     )
   ).data
 }
+export type ImageMetadata = {
+  os: string
+  architecture: string
+  ports: number[]
+  volumes: string[]
+  sizeBytes: number
+}
+
+// inspectImage 只在用户主动检查时提交本次输入的仓库凭据。
+export async function inspectImage(
+  image: string,
+  registry: AppInput['registry'],
+  signal: AbortSignal,
+) {
+  return (
+    await http.post<ImageMetadata>(
+      '/api/apps/inspect-image',
+      { image, registry },
+      { signal, timeout: 100000 },
+    )
+  ).data
+}
+
 // saveApp 将镜像地址与受限配置提交为持久化后台任务。
 export async function saveApp(input: AppInput, id?: string) {
   return (
@@ -64,6 +87,8 @@ export async function appLimits(signal?: AbortSignal) {
 
 // updateAppLimits 传递配置版本，防止旧弹窗覆盖其他超管修改。
 export async function updateAppLimits(input: {
+  maxMemoryMiB?: number
+  maxCPUs?: number
   maxApps: number
   totalMemoryMiB: number
   expectedRevision: number

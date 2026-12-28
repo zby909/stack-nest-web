@@ -4,7 +4,7 @@ import { appLimits, updateAppLimits } from '../api/apps'
 import { getErrorMessage } from '../lib/format'
 import type { AppLimitsView } from '../types/app'
 
-type Values = { maxApps: number; totalMemoryMiB: number }
+type Values = { maxMemoryMiB?: number; maxCPUs?: number; maxApps: number; totalMemoryMiB: number }
 
 // DockerAppLimits 只由超管打开，配置影响新任务的准入而不修改已有容器。
 export default function DockerAppLimits({
@@ -153,9 +153,45 @@ export default function DockerAppLimits({
               precision={0}
             />
           </Form.Item>
+          {view?.maxCPUs !== undefined && (
+            <div className="grid gap-x-4 sm:grid-cols-2">
+              <Form.Item
+                name="maxMemoryMiB"
+                label="单应用内存上限（MiB）"
+                rules={[
+                  {
+                    required: true,
+                    type: 'integer',
+                    min: 64,
+                    max: 16384,
+                    message: '请输入 64–16384 之间的整数',
+                  },
+                ]}
+              >
+                <InputNumber min={64} max={16384} precision={0} className="w-full" />
+              </Form.Item>
+              <Form.Item
+                name="maxCPUs"
+                label="单应用 CPU 上限（核）"
+                rules={[
+                  {
+                    required: true,
+                    type: 'number',
+                    min: 0.1,
+                    max: 16,
+                    message: '请输入 0.1–16 之间的数值',
+                  },
+                ]}
+              >
+                <InputNumber min={0.1} max={16} step={0.1} className="w-full" />
+              </Form.Item>
+            </div>
+          )}
           <p className="text-xs leading-relaxed text-muted">
-            单个应用内存范围为 64–{maxMemoryMiB ?? '—'} MiB，CPU 为 0.1–1 核。
-            应用正在执行操作时暂不能修改实例预算。
+            {view?.maxCPUs === undefined && (
+              <>单个应用内存范围为 64–{maxMemoryMiB ?? '—'} MiB，CPU 为 0.1–1 核。</>
+            )}
+            保存应用配置时仍受总预算和个人额度限制。 应用正在执行操作时暂不能修改实例预算。
           </p>
         </Form>
       )}

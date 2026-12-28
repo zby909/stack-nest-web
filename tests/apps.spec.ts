@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { admin } from './data.ts'
-import type { AppView, AppInput, AppLimitsView } from '../src/types/app.ts'
+import { initial, installAPI } from './appApi.ts'
 import { activateControl, waitForDialog, waitForMenu } from './helpers.ts'
 
 // appMenu 从卡片打开真实操作菜单，并定位对应项。
@@ -10,201 +10,6 @@ async function appMenu(page: Page, article: Locator, name: string, hasTouch: boo
   await expect(item).toBeVisible()
   await waitForMenu(page)
   return item
-}
-
-const initial: AppView = {
-  app: {
-    id: '0c2d84bb-15a1-492b-938a-83282600c112',
-    ownerId: admin.id,
-    ownerEmail: admin.email,
-    name: 'Small HTTP',
-    slug: 'small-http',
-    image: 'example/http:v1',
-    port: 3000,
-    memoryMiB: 128,
-    cpus: 0.5,
-    dataPath: '/app/data',
-    healthPath: '/health',
-    envKeys: ['SECRET'],
-    hasRegistry: true,
-    generation: 1,
-    status: 'ready',
-    createdAt: '2026-10-09T01:00:00Z',
-    updatedAt: '2026-10-09T01:00:00Z',
-    url: 'http://stack-nest--app-small-http.localhost:4175/',
-  },
-  runtime: {
-    state: 'running',
-    oomKilled: false,
-    exitCode: 0,
-    containerId: 'aaaaaaaaaaaa',
-    imageId: 'image-test',
-    health: 'healthy',
-    healthCheck: 'http',
-    usage: {
-      cpuPercent: 12.5,
-      memoryBytes: 32 * 1024 * 1024,
-      memoryLimitBytes: 128 * 1024 * 1024,
-      pids: 7,
-      sampledAt: '2026-10-10T13:00:00Z',
-    },
-  },
-}
-
-// installAPI 在独立上下文模拟应用接口；未知 API 立即失败，测试不连接任何服务器。
-async function installAPI(
-  page: import('@playwright/test').Page,
-  options: { empty?: boolean; user?: boolean; superadmin?: boolean } = {},
-) {
-  const state = {
-    apps: options.empty ? ([] as AppView[]) : [structuredClone(initial)],
-    writes: [] as { path: string; body: Record<string, unknown> }[],
-    failed: false,
-    logText: '<script>window.logExecuted = true</script>\n[已隐藏]',
-    deploymentLogText:
-      '容器状态：restarting\n重启次数：7\n启动日志：\nBOOTSTRAP_ADMIN_PASSWORD 必须是 12—128 位密码\n[已隐藏]',
-    logReads: 0,
-    detailReads: 0,
-    maxMemoryMiB: 1024,
-    limits: {
-      maxApps: 3,
-      totalMemoryMiB: 768,
-      revision: 1,
-      usedApps: options.empty ? 0 : 1,
-      allocatedMemoryMiB: options.empty ? 0 : 128,
-      maxTotalMemoryMiB: 3072,
-    } as AppLimitsView,
-  }
-  await page.route('**/api/**', async (route) => {
-    const request = route.request()
-    const path = new URL(request.url()).pathname
-    const method = request.method()
-    // reply 统一模拟 JSON 响应。
-    const reply = (body: unknown, status = 200) => route.fulfill({ status, json: body })
-    if (method === 'GET' && path === `/api/apps/${initial.app.id}/traffic`)
-      return reply({
-        available: true,
-        since: '2026-11-16T00:00:00Z',
-        updatedAt: '2026-11-16T12:00:00Z',
-        days: [{ date: '2026-11-16', requests: 34, pages: 8, clientErrors: 2, serverErrors: 1 }],
-      })
-    if (method === 'GET' && path === `/api/apps/${initial.app.id}/data-export`)
-      return reply({
-        state: 'ready',
-        createdAt: '2026-11-16T03:00:00Z',
-        snapshot: 'app-export-example1',
-        bytes: 560,
-      })
-    if (path === '/api/auth/session')
-      return reply(
-        options.superadmin
-          ? { ...admin, role: 'superadmin' }
-          : options.user
-            ? { ...admin, role: 'user' }
-            : admin,
-      )
-    if (path === '/api/apps' && method === 'GET') {
-      if (state.failed) return reply({ error: '暂时无法获取应用' }, 503)
-      return reply({
-        apps: state.apps,
-        available: true,
-        limits: {
-          maxApps: state.limits.maxApps,
-          totalMemoryMiB: state.limits.totalMemoryMiB,
-          maxMemoryMiB: state.maxMemoryMiB,
-        },
-      })
-    }
-    if (path === '/api/apps/limits') {
-      if (!options.superadmin) return reply({ error: '仅超级管理员可配置应用资源' }, 403)
-      if (method === 'GET') return reply(state.limits)
-      if (method === 'PUT') {
-        const body = request.postDataJSON() as Record<string, unknown>
-        state.writes.push({ path, body })
-        if (body.expectedRevision !== state.limits.revision)
-          return reply({ error: '资源配置已被更新，请刷新后重试' }, 409)
-        Object.assign(state.limits, body, { revision: state.limits.revision + 1 })
-        return reply(state.limits)
-      }
-    }
-    if (path.endsWith('/logs')) {
-      state.logReads++
-      return reply({ text: state.logText })
-    }
-    if (path.endsWith('/deployment-logs')) {
-      const generation = Number(new URL(request.url()).searchParams.get('generation'))
-      if (generation !== state.apps[0]?.app.generation)
-        return reply({ error: '部署任务已更新，请刷新后重试' }, 409)
-      return reply({ text: state.deploymentLogText })
-    }
-    if (method === 'GET' && path.startsWith('/api/apps/')) {
-      const item = state.apps.find((view) => path === `/api/apps/${view.app.id}`)
-      if (item) state.detailReads++
-      return item
-        ? reply({
-            ...item,
-            available: true,
-            limits: {
-              maxApps: state.limits.maxApps,
-              totalMemoryMiB: state.limits.totalMemoryMiB,
-              maxMemoryMiB: state.maxMemoryMiB,
-            },
-          })
-        : reply({ error: '应用不存在或无权查看' }, 404)
-    }
-    if (method === 'POST' || method === 'PUT') {
-      const body = request.postDataJSON() as Record<string, unknown>
-      state.writes.push({ path, body })
-      if (path.endsWith('/actions')) {
-        const next = structuredClone(state.apps[0])
-        if (body.action === 'cancel') {
-          if (
-            body.generation !== next.app.generation ||
-            !(next.progress?.canCancel || next.app.status === 'pending')
-          )
-            return reply({ error: '部署已进入容器切换阶段，无法取消，请等待完成' }, 409)
-          next.app.status = 'error'
-          next.app.action = ''
-          next.app.canceled = true
-          next.app.error = '已取消本次部署'
-          next.progress = {
-            generation: next.app.generation,
-            stage: 'cancelled',
-            canCancel: false,
-            updatedAt: next.app.updatedAt,
-          }
-          state.apps = [next]
-          return reply(next, 202)
-        }
-        next.app.generation += 1
-        next.app.status = 'pending'
-        next.app.action = body.action as string
-        state.apps = [next]
-        return reply(next, 202)
-      }
-      const input = body as unknown as AppInput
-      const next = structuredClone(initial)
-      Object.assign(next.app, {
-        name: input.name,
-        slug: input.slug,
-        image: input.image,
-        port: input.port,
-        memoryMiB: input.memoryMiB,
-        cpus: input.cpus,
-        dataPath: input.dataPath,
-        healthPath: input.healthPath,
-        startupTimeoutSeconds: input.startupTimeoutSeconds,
-      })
-      if (input.replaceEnv) next.app.envKeys = Object.keys(input.env)
-      next.app.hasRegistry =
-        !!input.registry || (!!state.apps[0]?.app.hasRegistry && !input.clearRegistry)
-      if (method === 'PUT') next.app.generation += 1
-      state.apps = [next]
-      return reply(next, 202)
-    }
-    throw new Error(`Unexpected application API: ${method} ${path}`)
-  })
-  return state
 }
 
 // 候选容器已清理时仍能读取独立失败详情，旧版本继续运行时两种日志入口分别保留。
@@ -310,6 +115,79 @@ test('取消入口遵守切换阶段及版本冲突', async ({ page }) => {
   await expect(dialog).toBeVisible()
   expect(state.apps[0].app.status).toBe('deploying')
   expect(state.writes[0].body).toEqual({ action: 'cancel', generation: 1 })
+})
+
+// 导入前预览且不执行命令，危险参数不可忽略。
+test('导入 docker run 后明确确认才部署', async ({ page, hasTouch }) => {
+  const state = await installAPI(page, { empty: true, user: true })
+  await page.goto('/apps')
+  await activateControl(page.getByRole('button', { name: '＋ 部署应用' }), hasTouch)
+  const dialog = page.getByRole('dialog', { name: '部署 Docker 应用' })
+  await waitForDialog(dialog)
+  await dialog.getByLabel('应用名称', { exact: true }).fill('Import')
+  await dialog.getByLabel('应用标识', { exact: true }).fill('import-demo')
+  await dialog.getByRole('button', { name: '导入 docker run' }).click()
+  const preview = page.getByRole('dialog', { name: '导入 docker run' })
+  await waitForDialog(preview)
+  // paste 模拟剪贴板事件，测试数据不进入系统剪贴板。
+  const paste = async (command: string) =>
+    preview.getByLabel('粘贴 docker run 命令').evaluate((element, text) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
+      )
+    }, command)
+  await paste('docker run --privileged example/http')
+  await expect(preview.getByRole('button', { name: '确认填入' })).toBeDisabled()
+  await paste(
+    'docker run -p 8080:8000 -e TOKEN=example-secret -v files:/files -v cfg:/conf example/http:v1 --debug',
+  )
+  await expect(preview.getByText('example-secret', { exact: false })).toHaveCount(0)
+  await preview.getByRole('button', { name: '确认填入' }).click()
+  await expect(preview).not.toBeVisible()
+  expect(state.writes).toHaveLength(0)
+  await expect(dialog.getByLabel('镜像地址', { exact: true })).toHaveValue('example/http:v1')
+  await activateControl(dialog.getByRole('button', { name: '开始部署', exact: true }), hasTouch)
+  await expect(dialog).not.toBeVisible()
+  expect(state.writes[0].body).toMatchObject({
+    image: 'example/http:v1',
+    env: { TOKEN: 'example-secret' },
+    port: 8000,
+    dataPath: '/files',
+    extraDataPaths: ['/conf'],
+    cmd: ['--debug'],
+  })
+})
+
+// 预检仅在明确点击后请求仓库，结果不自动覆盖配置。
+test('手动检查仓库镜像并选用声明', async ({ page, hasTouch }) => {
+  await installAPI(page, { empty: true, user: true })
+  let calls = 0
+  await page.route('**/api/apps/inspect-image', async (route) => {
+    calls++
+    await route.fulfill({
+      json: {
+        os: 'linux',
+        architecture: 'amd64',
+        ports: [8081],
+        volumes: ['/files', '/logs'],
+        sizeBytes: 1024,
+      },
+    })
+  })
+  await page.goto('/apps')
+  await activateControl(page.getByRole('button', { name: '＋ 部署应用' }), hasTouch)
+  const dialog = page.getByRole('dialog')
+  await waitForDialog(dialog)
+  await dialog.getByLabel('镜像地址', { exact: true }).fill('example/http')
+  expect(calls).toBe(0)
+  await dialog.getByRole('button', { name: '检查镜像' }).click()
+  await dialog.getByRole('button', { name: '填入 8081' }).click()
+  await dialog.getByRole('button', { name: '补充目录' }).click()
+  await expect(dialog.getByLabel('附加持久化目录')).toHaveValue('/logs')
+  await expect(dialog.getByLabel('容器端口', { exact: true })).toHaveValue('8081')
+  expect(calls).toBe(1)
 })
 
 // 普通用户也能部署；界面提交真实配置，编辑不会回显已保存的秘密。
@@ -709,6 +587,26 @@ test('健康检查路径拒绝外部地址并支持留空', async ({ page }) => 
   await dialog.getByRole('button', { name: '开始部署', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(state.writes[0].body.healthPath).toBe('')
+})
+
+// 新版服务端提供单应用资源上限，可与实例总预算一起保存。
+test('超管设置单应用内存与 CPU 上限', async ({ page, hasTouch }) => {
+  const state = await installAPI(page, { superadmin: true })
+  Object.assign(state.limits, { totalMemoryMiB: 3072, maxMemoryMiB: 1024, maxCPUs: 1 })
+  await page.goto('/apps')
+  await activateControl(page.getByRole('button', { name: '资源配置', exact: true }), hasTouch)
+  const dialog = page.getByRole('dialog')
+  await waitForDialog(dialog)
+  await dialog.getByLabel('单应用内存上限（MiB）', { exact: true }).fill('2048')
+  await dialog.getByLabel('单应用 CPU 上限（核）', { exact: true }).fill('2')
+  await activateControl(dialog.getByRole('button', { name: '保存配置', exact: true }), hasTouch)
+  await expect(dialog).not.toBeVisible()
+  expect(state.writes[0].body).toMatchObject({
+    maxMemoryMiB: 2048,
+    maxCPUs: 2,
+    totalMemoryMiB: 3072,
+    expectedRevision: 1,
+  })
 })
 
 // 只有超管能打开实例预算，冲突保留输入，重新加载后再保存使用新版本。

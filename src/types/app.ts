@@ -9,9 +9,12 @@ export type ContainerApp = {
   memoryMiB: number
   cpus: number
   dataPath: string
+  extraDataPaths?: string[]
   healthPath?: string
   startupTimeoutSeconds?: number
   envKeys: string[]
+  hasCmd?: boolean
+  hasEntrypoint?: boolean
   hasRegistry: boolean
   generation: number
   status: 'empty' | 'pending' | 'deploying' | 'ready' | 'stopped' | 'error'
@@ -33,6 +36,8 @@ export type AppProgress = {
   updatedAt: string
 }
 export type AppLimitsView = {
+  maxMemoryMiB?: number
+  maxCPUs?: number
   maxApps: number
   totalMemoryMiB: number
   revision: number
@@ -97,7 +102,7 @@ export type AppView = {
 export type AppList = {
   apps: AppView[]
   available: boolean
-  limits: { maxApps: number; totalMemoryMiB: number; maxMemoryMiB: number }
+  limits: { maxApps: number; totalMemoryMiB: number; maxMemoryMiB: number; maxCPUs?: number }
   userLimits?: PersonalAppLimits
 }
 export type AppInput = {
@@ -110,8 +115,11 @@ export type AppInput = {
   memoryMiB: number
   cpus: number
   dataPath: string
+  extraDataPaths?: string[]
   healthPath?: string
   startupTimeoutSeconds?: number
+  cmd?: string[]
+  entrypoint?: string[]
   env: Record<string, string>
   replaceEnv: boolean
   envPatch?: Record<string, string | null>
