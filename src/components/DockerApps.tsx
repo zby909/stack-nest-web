@@ -62,7 +62,8 @@ export default function DockerApps({
   const [showLimits, setShowLimits] = useState(false)
   const [showImages, setShowImages] = useState(false)
   const [domains, setDomains] = useState<AppView | null>(null)
-  const [history, setHistory] = useState<AppView | null>(null)
+  const [historyId, setHistoryId] = useState<string | null>(null)
+  const history = result?.apps.find(({ app }) => app.id === historyId)?.app
 
   // load 只读取当前路由的应用，并保留已经收到的新代次。
   const load = useCallback(
@@ -109,6 +110,23 @@ export default function DockerApps({
     revision,
   )
 
+  // applyOperation 立即展示操作回执，若轮询已读到更新的任务则保留新任务。
+  const applyOperation = (updated: AppView) => {
+    setResult((current) =>
+      current
+        ? {
+            ...current,
+            apps: current.apps.map((item) =>
+              item.app.id === updated.app.id && item.app.generation <= updated.app.generation
+                ? updated
+                : item,
+            ),
+          }
+        : current,
+    )
+    setRevision((value) => value + 1)
+  }
+
   // act 立即展示新代次的排队状态，禁止反复提交同一操作。
   const act = async (target: AppView, action: AppAction) => {
     const id = target.app.id
@@ -117,20 +135,12 @@ export default function DockerApps({
     setError('')
     try {
       const updated = await operateApp(target, action)
-      setResult((current) =>
-        current
-          ? {
-              ...current,
-              apps: current.apps.map((item) => (item.app.id === updated.app.id ? updated : item)),
-            }
-          : current,
-      )
+      applyOperation(updated)
       if (action === 'delete') {
         setDeleting(null)
         if (detailId) navigate('/apps')
       }
       if (action === 'cancel') setCancelling(null)
-      setRevision((value) => value + 1)
     } catch (failure) {
       setError(getErrorMessage(failure, `${actionLabel[action]}应用失败`))
     } finally {
@@ -550,7 +560,7 @@ export default function DockerApps({
                             {
                               key: 'history',
                               label: '部署记录',
-                              onClick: () => setHistory(view),
+                              onClick: () => setHistoryId(app.id),
                             },
                             ...(!detail
                               ? [
@@ -623,9 +633,10 @@ export default function DockerApps({
       {history && (
         <LazyPanel>
           <DockerAppHistory
-            id={history.app.id}
-            name={history.app.name}
-            onClose={() => setHistory(null)}
+            app={history}
+            available={!!result?.available && !busyIds.has(history.id)}
+            onClose={() => setHistoryId(null)}
+            onQueued={applyOperation}
           />
         </LazyPanel>
       )}

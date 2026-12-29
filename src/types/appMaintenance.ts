@@ -11,6 +11,11 @@ export type AppDeployment = {
   finishedAt?: string
 }
 
+export type AppHistory = {
+  deployments: AppDeployment[]
+  rollback?: { generation: number; image: string; imageId: string }
+}
+
 export type DockerImage = {
   id: string
   tags: string[]

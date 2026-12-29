@@ -1,4 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
+import { execFile } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { AppView } from '../src/types/app.ts'
+import type { AppHistory } from '../src/types/appMaintenance.ts'
 
 const singleHTML =
   '<!doctype html><meta charset="utf-8"><style>h1{color:rgb(20,100,40)}</style><h1>单 HTML 页面</h1><script>document.body.dataset.version="html"</script>' +
@@ -55,6 +60,232 @@ async function publish(page: Page) {
   await page.getByRole('dialog').getByRole('button', { name: '确认发布' }).click()
   await expect(page.getByRole('article', { name: '待发布版', exact: true })).toHaveCount(0)
   await expect(page.getByRole('article', { name: '当前正式版', exact: true })).toBeVisible()
+}
+
+// issueArchiveToken 复用临时登录会话，签发响应只留在 Node 内存，避免明文进入 Playwright 轨迹。
+async function issueArchiveToken(page: Page, origin: string, endpoint: string) {
+  const session = (await page.context().cookies(origin)).find((c) => c.name === 'stacknest_session')
+  if (!session) throw new Error('缺少隔离实例的登录会话')
+  const response = await fetch(endpoint + '/deploy-tokens', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      Origin: origin,
+      Cookie: `${session.name}=${session.value}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ name: 'Release smoke', imageSource: 'archive', expiresInDays: 1 }),
+  })
+  expect(response.status).toBe(201)
+  const { token, secret } = (await response.json()) as { token: { id: string }; secret: string }
+  if (!token.id || !secret) throw new Error('应用凭据签发结果不完整')
+  return { id: token.id, secret }
+}
+
+// checkCounter 通过匿名浏览器检查真实代理与持久化数据，重试只读请求，写入只执行一次。
+async function checkCounter(
+  site: Page,
+  url: string,
+  version: string,
+  count: number,
+  write = false,
+) {
+  await expect
+    .poll(async () => {
+      const response = await site.goto(`${url}api/counter?step=${version}-${count}`)
+      return response?.ok() ? response.json() : response?.status()
+    })
+    .toEqual({ version, count })
+  if (write) {
+    const updated = await site.evaluate(async () => {
+      const response = await fetch('/api/counter', { method: 'POST' })
+      return response.ok ? response.json() : response.status
+    })
+    expect(updated).toEqual({ version, count: count + 1 })
+  }
+}
+
+// removeSmokeApp 等待在途任务结束，再按该测试应用的实际代次删除并确认队列已完成。
+async function removeSmokeApp(page: Page, origin: string, endpoint: string) {
+  let generation = 0
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(endpoint)
+        expect(response.status()).toBe(200)
+        const { app } = (await response.json()) as AppView
+        generation = app.generation
+        return app.status
+      },
+      { timeout: 60_000 },
+    )
+    .toMatch(/^(empty|ready|error|stopped)$/)
+  const deleted = await page.request.post(endpoint + '/actions', {
+    headers: { Origin: origin },
+    data: { action: 'delete', generation },
+  })
+  expect(deleted.status()).toBe(202)
+  await expect
+    .poll(async () => (await page.request.get(endpoint)).status(), { timeout: 30_000 })
+    .toBe(404)
+}
+
+// checkDockerLifecycle 在同一次登录中用真实 CLI 上传，核对运行容器、失败代次和回退镜像。
+async function checkDockerLifecycle(page: Page, site: Page, origin: string) {
+  const dir = process.env.STACKNEST_SMOKE_APP_DIR ?? ''
+  if (!dir || !/^http:\/\/localhost:\d+$/.test(origin)) throw new Error('缺少隔离 Docker 回归环境')
+  const cliPath = join(dir, 'stacknest-deploy')
+  const headers = { Origin: origin }
+  const created = await page.request.post(origin + '/api/apps', {
+    headers,
+    data: {
+      empty: true,
+      name: 'Release HTTP',
+      slug: 'release-http',
+      port: 8080,
+      healthPath: '/api/counter',
+      startupTimeoutSeconds: 30,
+      memoryMiB: 128,
+      cpus: 0.5,
+      dataPath: '/app/cache',
+      extraDataPaths: ['/app/data'],
+    },
+  })
+  expect(created.status()).toBe(202)
+  const { app } = (await created.json()) as AppView
+  const endpoint = `${origin}/api/apps/${app.id}`
+  let tokenId = ''
+  try {
+    expect(app.status).toBe('empty')
+    const publicURL = origin.replace('localhost', 'stack-nest--app-release-http.localhost') + '/'
+    expect(app.url).toBe(publicURL)
+    const token = await issueArchiveToken(page, origin, endpoint)
+    tokenId = token.id
+
+    // cli 只将临时 Token 注入子进程，失败时不打印原始回执、标准错误或进程环境。
+    async function cli(args: string[], generation: number, exit = 0) {
+      const stdout = await new Promise<string>((resolve, reject) => {
+        execFile(
+          cliPath,
+          ['app', ...args],
+          {
+            env: { STACKNEST_URL: origin, STACKNEST_DEPLOY_TOKEN: token.secret },
+            timeout: 100_000,
+            encoding: 'utf8',
+          },
+          (error, output) => {
+            const code = error ? error.code : 0
+            if (code !== exit) reject(new Error(`app ${args[0]} 代次 ${generation} 退出码 ${code}`))
+            else resolve(output)
+          },
+        )
+      })
+      const result = JSON.parse(stdout)
+      expect(result.appId).toBe(app.id)
+      expect(result.generation).toBe(generation)
+      return result
+    }
+
+    // current 对照管理端当前配置和 Runner 实际运行的不可变镜像编号。
+    async function current(generation: number, status: 'ready' | 'error') {
+      const response = await page.request.get(endpoint)
+      expect(response.status()).toBe(200)
+      const view = (await response.json()) as AppView
+      expect(view.app.generation).toBe(generation)
+      expect(view.app.status).toBe(status)
+      expect(view.app.imageId).toMatch(/^sha256:[a-f0-9]{64}$/)
+      expect(view.runtime?.state).toBe('running')
+      expect(view.runtime?.imageId).toBe(view.app.imageId)
+      expect(view.runtime?.containerId).toBeTruthy()
+      return view
+    }
+
+    // deploy 每次预检和上传都绑定同一代次，坏版本须通过静态检查并在实际启动时失败。
+    async function deploy(version: 'v1' | 'v2' | 'bad', generation: number) {
+      const file = join(dir, version + '.tar')
+      const source = ['--file', file, '--expected-generation', String(generation)]
+      const check = await cli(['check', ...source], generation)
+      expect(check.ok).toBe(true)
+      expect(check.runtimeVerified).toBe(false)
+      expect(check.blockers).toEqual([])
+      expect(check.warnings).toEqual([])
+      expect(check.image.ports).toEqual([8080])
+      expect(check.image.volumes).toEqual(['/app/cache', '/app/data'])
+      const failed = version === 'bad'
+      const result = await cli(
+        ['deploy', ...source, '--timeout', '90s'],
+        generation + 1,
+        failed ? 1 : 0,
+      )
+      const status = failed ? 'error' : 'ready'
+      expect(result.status).toBe(status)
+      return current(result.generation, status)
+    }
+
+    const first = await deploy('v1', app.generation)
+    await checkCounter(site, app.url, 'v1', 0, true)
+    const second = await deploy('v2', first.app.generation)
+    expect(second.app.imageId).not.toBe(first.app.imageId)
+    await checkCounter(site, app.url, 'v2', 1, true)
+
+    const failed = await deploy('bad', second.app.generation)
+    expect(failed.app.imageId).toBe(second.app.imageId)
+    expect(failed.app.image).toBe(second.app.image)
+    expect(failed.runtime?.containerId).toBe(second.runtime?.containerId)
+    const logs = await page.request.get(
+      `${endpoint}/deployment-logs?generation=${failed.app.generation}`,
+    )
+    expect(logs.status()).toBe(200)
+    expect((await logs.json()).text.includes('intentional smoke startup failure')).toBe(true)
+    await checkCounter(site, app.url, 'v2', 2)
+
+    const history = await page.request.get(endpoint + '/deployments')
+    expect(history.status()).toBe(200)
+    const { rollback, deployments } = (await history.json()) as AppHistory
+    expect(deployments.find((d) => d.generation === failed.app.generation)).toMatchObject({
+      status: 'failed',
+      source: 'automation',
+      image: expect.stringMatching(/\/bad\.tar$/),
+    })
+    if (!rollback) throw new Error('故障版本恢复后缺少 v1 回退目标')
+    expect(rollback).toEqual({
+      generation: first.app.generation,
+      image: first.app.image,
+      imageId: first.app.imageId,
+    })
+    const queued = await page.request.post(endpoint + '/rollback', {
+      headers,
+      data: { expectedGeneration: failed.app.generation, targetGeneration: rollback.generation },
+    })
+    expect(queued.status()).toBe(202)
+    const { app: target } = (await queued.json()) as AppView
+    expect(target.id).toBe(app.id)
+    expect(target.generation).toBe(failed.app.generation + 1)
+    const waited = await cli(
+      ['wait', '--generation', String(target.generation), '--timeout', '90s'],
+      target.generation,
+    )
+    expect(waited.status).toBe('ready')
+    const restored = await current(target.generation, 'ready')
+    expect(restored.app.imageId).toBe(first.app.imageId)
+    expect(restored.app.image).toBe(first.app.image)
+    await checkCounter(site, app.url, 'v1', 2)
+  } finally {
+    try {
+      if (tokenId) {
+        const revoked = await page.request.delete(`${endpoint}/deploy-tokens/${tokenId}`, {
+          headers,
+        })
+        expect(revoked.status()).toBe(204)
+      }
+    } finally {
+      await removeSmokeApp(page, origin, endpoint)
+    }
+  }
+  expect((await site.goto(app.url))?.status()).toBe(404)
+  // 只有整条链路和清理均完成，才给本轮编排器留下无敏感内容的标记。
+  await writeFile(join(dir, 'docker-lifecycle.ok'), 'ok\n', { flag: 'wx' })
 }
 
 // 覆盖真实 SMTP 登录、分片上传、独立预览、发布、更新、回退和匿名站点访问。
@@ -250,6 +481,11 @@ test('真实发布链路：登录、上传、预览、发布、更新和回退',
       `${process.env.STACKNEST_SMOKE_BASE_URL}/api/projects`,
     )
     expect(anonymous.status()).toBe(401)
+
+    // 为实际导入、失败恢复和异步删除单独增加时间，保留原静态站测试的等待限制。
+    test.setTimeout(480_000)
+    await test.step('Docker save 预检、更新、失败恢复和手动回退', () =>
+      checkDockerLifecycle(page, site, origin))
   } finally {
     await visitor.close()
   }

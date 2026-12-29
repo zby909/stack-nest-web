@@ -882,6 +882,7 @@ test('部署记录保留失败摘要并安全展示', async ({ page, hasTouch })
   await activateControl(await appMenu(page, article, '部署记录', hasTouch), hasTouch)
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('部署失败', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '回退到此镜像' })).toHaveCount(0)
   await expect(dialog.getByText('example/http:failed', { exact: true })).toBeVisible()
   await expect(dialog.getByText(/自动部署.*耗时 60 秒/)).toBeVisible()
   await expect(dialog.getByText(/<script>window.historyExecuted/)).toBeVisible()
@@ -899,4 +900,77 @@ test('部署记录保留失败摘要并安全展示', async ({ page, hasTouch })
   await dialog.getByRole('button', { name: /刷\s*新$/ }).click()
   await expect(dialog.getByText('暂无部署记录')).toBeVisible()
   await expect(dialog.getByRole('alert')).toHaveCount(0)
+})
+
+// 回退绑定目标与当前任务代次，取消不写入，冲突后必须刷新并重新确认。
+test('部署记录回退上一镜像并显示新任务', async ({ page, hasTouch }) => {
+  const state = await installAPI(page, { user: true })
+  const app = state.apps[0].app
+  app.status = 'error'
+  app.generation = 9
+  const target = {
+    generation: 4,
+    image: 'upload://archive-id/previous.tar',
+    imageId: 'sha256:' + 'a'.repeat(64),
+  }
+  await page.route('**/api/apps/*/deployments', (route) =>
+    route.fulfill({
+      json: {
+        deployments: [
+          {
+            ...target,
+            actorEmail: admin.email,
+            source: 'web',
+            status: 'succeeded',
+            queuedAt: app.updatedAt,
+          },
+        ],
+        rollback: target,
+      },
+    }),
+  )
+  const writes: unknown[] = []
+  await page.route(`**/api/apps/${app.id}/rollback`, async (route) => {
+    expect(route.request().method()).toBe('POST')
+    writes.push(route.request().postDataJSON())
+    if (writes.length === 1)
+      return route.fulfill({ status: 409, json: { error: '回退目标已变化，请刷新' } })
+    Object.assign(app, { generation: 10, action: 'deploy', status: 'pending', image: target.image })
+    return route.fulfill({ status: 202, json: { app } })
+  })
+  await page.goto('/apps')
+  const card = page.getByRole('article', { name: app.name })
+  await activateControl(await appMenu(page, card, '部署记录', hasTouch), hasTouch)
+  const history = page.getByRole('dialog', { name: /部署记录/ })
+  const start = history.getByRole('button', { name: '回退到此镜像' })
+  const dialog = page.getByRole('dialog', { name: '确认回退到上一镜像？' })
+  const confirm = dialog.getByRole('button', { name: '确认回退' })
+  await waitForDialog(history)
+  await activateControl(start, hasTouch)
+  await waitForDialog(dialog)
+  await expect(dialog).toContainText('previous.tar')
+  await expect(dialog).not.toContainText('archive-id')
+  await expect(dialog).toContainText('持久化文件和数据库不会回退')
+  await expect(dialog).toContainText('仓库凭据会被清除')
+  await activateControl(dialog.getByRole('button', { name: /^取\s*消$/ }), hasTouch)
+  await expect(dialog).not.toBeVisible()
+  expect(writes).toHaveLength(0)
+  await activateControl(start, hasTouch)
+  await waitForDialog(dialog)
+  await activateControl(confirm, hasTouch)
+  await expect(history.getByRole('alert')).toContainText('回退目标已变化')
+  await expect(start).toBeDisabled()
+  expect(writes).toEqual([{ expectedGeneration: 9, targetGeneration: 4 }])
+  target.generation = 6
+  await history.getByRole('button', { name: /^刷\s*新$/ }).click()
+  await activateControl(start, hasTouch)
+  await waitForDialog(dialog)
+  await expect(dialog).toContainText('第 6 次任务')
+  await activateControl(confirm, hasTouch)
+  await expect(history).not.toBeVisible()
+  await expect(card.getByRole('button', { name: '取消部署' })).toBeVisible()
+  expect(writes[1]).toEqual({ expectedGeneration: 9, targetGeneration: 6 })
+  await activateControl(await appMenu(page, card, '部署记录', hasTouch), hasTouch)
+  await expect(start).toBeDisabled()
+  expect(writes).toHaveLength(2)
 })

@@ -177,9 +177,7 @@ function collectVolumePaths(value: unknown): string[] {
 }
 
 /** 分块只读检查单个 Linux Docker save tar 镜像。 */
-export async function inspectArchive(
-  file: File,
-): Promise<{
+export async function inspectArchive(file: File): Promise<{
   os: string
   architecture: string
   ports: number[]
