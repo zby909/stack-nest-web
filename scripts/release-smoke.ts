@@ -75,7 +75,12 @@ async function issueArchiveToken(page: Page, origin: string, endpoint: string) {
       Cookie: `${session.name}=${session.value}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ name: 'Release smoke', imageSource: 'archive', expiresInDays: 1 }),
+    body: JSON.stringify({
+      name: 'Release smoke',
+      imageSource: 'archive',
+      canConfigure: true,
+      expiresInDays: 1,
+    }),
   })
   expect(response.status).toBe(201)
   const { token, secret } = (await response.json()) as { token: { id: string }; secret: string }
@@ -143,13 +148,10 @@ async function checkDockerLifecycle(page: Page, site: Page, origin: string) {
       empty: true,
       name: 'Release HTTP',
       slug: 'release-http',
-      port: 8080,
-      healthPath: '/api/counter',
+      port: 3000,
       startupTimeoutSeconds: 30,
       memoryMiB: 128,
       cpus: 0.5,
-      dataPath: '/app/cache',
-      extraDataPaths: ['/app/data'],
     },
   })
   expect(created.status()).toBe(202)
@@ -194,6 +196,11 @@ async function checkDockerLifecycle(page: Page, site: Page, origin: string) {
       const view = (await response.json()) as AppView
       expect(view.app.generation).toBe(generation)
       expect(view.app.status).toBe(status)
+      expect(view.app.port).toBe(8080)
+      expect(view.app.healthPath).toBe('/api/counter')
+      expect(view.app.dataPath).toBe('/app/cache')
+      expect(view.app.extraDataPaths).toEqual(['/app/data'])
+      expect(view.app.envKeys).toEqual(['DATA_DIR'])
       expect(view.app.imageId).toMatch(/^sha256:[a-f0-9]{64}$/)
       expect(view.runtime?.state).toBe('running')
       expect(view.runtime?.imageId).toBe(view.app.imageId)
@@ -205,6 +212,22 @@ async function checkDockerLifecycle(page: Page, site: Page, origin: string) {
     async function deploy(version: 'v1' | 'v2' | 'bad', generation: number) {
       const file = join(dir, version + '.tar')
       const source = ['--file', file, '--expected-generation', String(generation)]
+      // 首版补齐空应用，第二版沿用，失败版本不得留下新变量或检查路径。
+      if (version !== 'v2') {
+        const config = join(dir, version + '.json')
+        const patch =
+          version === 'v1'
+            ? {
+                port: 8080,
+                healthPath: '/api/counter',
+                dataPath: '/app/cache',
+                extraDataPaths: ['/app/data'],
+                envPatch: { DATA_DIR: '/app/data' },
+              }
+            : { healthPath: '/', envPatch: { DATA_DIR: null, FAILED_VERSION: 'true' } }
+        await writeFile(config, JSON.stringify(patch), { flag: 'wx', mode: 0o600 })
+        source.push('--config-file', config)
+      }
       const check = await cli(['check', ...source], generation)
       expect(check.ok).toBe(true)
       expect(check.runtimeVerified).toBe(false)

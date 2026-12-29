@@ -319,6 +319,7 @@ export default function DockerApps({
           {views.map((view) => {
             const { app, runtime } = view
             const empty = app.status === 'empty'
+            const restoredEmpty = app.status === 'error' && !app.image
             const pending = app.status === 'pending' || app.status === 'deploying'
             const running = runtime?.state === 'running'
             const needsUpload =
@@ -360,7 +361,7 @@ export default function DockerApps({
                       }
                       title={detail ? undefined : imageLabel(app.image)}
                     >
-                      {app.slug} · {empty ? '尚未部署镜像' : imageLabel(app.image)}
+                      {app.slug} · {empty || restoredEmpty ? '尚未部署镜像' : imageLabel(app.image)}
                     </p>
                     {isAdmin(user) && (
                       <p className="mt-1 text-xs break-all text-dim">所属：{app.ownerEmail}</p>
@@ -545,7 +546,7 @@ export default function DockerApps({
                         onClick={() => setEditor({ target: view })}
                         disabled={disabled}
                       >
-                        {needsUpload ? '重新上传' : '更新'}
+                        {restoredEmpty ? '部署镜像' : needsUpload ? '重新上传' : '更新'}
                       </Button>
                       <Dropdown
                         trigger={['click']}
@@ -577,7 +578,7 @@ export default function DockerApps({
                                 ]
                               : []),
                             { type: 'divider' },
-                            ...(!needsUpload
+                            ...(!needsUpload && !restoredEmpty
                               ? [
                                   {
                                     key: 'start-stop',

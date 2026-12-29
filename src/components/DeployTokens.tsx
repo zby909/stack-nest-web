@@ -151,6 +151,7 @@ export default function DeployTokens({
           expiresInDays: values.expiresInDays,
           canPublish: !isApp && !!values.canPublish,
           imageSource: values.imageSource,
+          canConfigure: isApp && !!values.canConfigure,
         },
         kind,
       )
@@ -243,7 +244,7 @@ export default function DeployTokens({
         </a>
         <span>
           {isApp
-            ? ' · 部署沿用端口、环境变量、资源和数据目录。'
+            ? ' · 默认沿用应用配置，配置权限需单独勾选。'
             : ' · 上传预览不改变正式站点；预览地址可被持有链接的人访问。'}
         </span>
       </p>
@@ -267,7 +268,14 @@ export default function DeployTokens({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium break-all">{token.name}</span>
                   {isApp ? (
-                    <AppTokenScope token={token} archive={archive} />
+                    <>
+                      <AppTokenScope token={token} archive={archive} />
+                      {token.canConfigure ? (
+                        <Tag color="gold">可修改应用配置</Tag>
+                      ) : (
+                        <Tag>仅更新镜像</Tag>
+                      )}
+                    </>
                   ) : (
                     <Tag>{token.canPublish ? '预览 + 正式发布' : '仅预览'}</Tag>
                   )}
@@ -357,7 +365,20 @@ export default function DeployTokens({
                 ]}
               />
             </Form.Item>
-            {isApp && <AppTokenSource archive={archive} disabled={creating} />}
+            {isApp && (
+              <>
+                <AppTokenSource archive={archive} disabled={creating} />
+                <Form.Item
+                  name="canConfigure"
+                  initialValue={false}
+                  preserve={false}
+                  valuePropName="checked"
+                  extra="部署时可用 --config-file 修改端口、健康检查、持久化目录和启动参数，逐项增改或删除环境变量。接口不会返回已有变量值。"
+                >
+                  <Checkbox disabled={creating}>允许修改应用配置</Checkbox>
+                </Form.Item>
+              </>
+            )}
             {isApp ? (
               <Form.Item
                 name="confirmDeploy"
@@ -380,7 +401,7 @@ export default function DeployTokens({
             )}
             <p className="mb-4 text-xs leading-relaxed text-muted">
               {isApp
-                ? '持有者可在此应用内运行程序并访问应用数据。仅交给你信任的部署流程。'
+                ? '无论是否勾选配置权限，镜像程序都能读取自身运行环境中的变量和挂载数据。仅交给你信任的部署流程。'
                 : '默认只能上传预览。勾选后脚本可通过单独的发布命令更新正式站点，无需再登录后台确认。'}
             </p>
             {error && <Alert className="mb-4" type="error" showIcon title={error} />}

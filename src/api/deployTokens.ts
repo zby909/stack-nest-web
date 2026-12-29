@@ -26,7 +26,7 @@ export async function createDeployToken(
   const { name, expiresInDays, imageSource, projectId, canPublish } = input
   const body =
     kind === 'app'
-      ? { name, expiresInDays, imageSource }
+      ? { name, expiresInDays, imageSource, canConfigure: input.canConfigure || undefined }
       : { name, expiresInDays, canPublish, projectId }
   const { data } = await http.post<{ token: DeployToken; secret: string }>(
     tokenPath(resource, kind),

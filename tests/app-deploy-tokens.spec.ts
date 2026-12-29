@@ -12,7 +12,7 @@ const archiveImage = `upload://${appId}/demo.tar`
 // appToken 模拟不同版本返回的权限元数据，列表中不含明文。
 function appToken(
   name: string,
-  scope: Pick<DeployToken, 'imageSource' | 'canUploadImage'>,
+  scope: Pick<DeployToken, 'imageSource' | 'canUploadImage' | 'canConfigure'>,
 ): DeployToken {
   return {
     id: name,
@@ -28,7 +28,12 @@ function appToken(
 
 // mockAppTokens 保留创建时的实际请求体，刷新后再从列表读取来源。
 async function mockAppTokens(page: Page, image: string, tokens: DeployToken[] = []) {
-  const inputs: { name: string; expiresInDays: number; imageSource: ImageSource }[] = []
+  const inputs: {
+    name: string
+    expiresInDays: number
+    imageSource: ImageSource
+    canConfigure?: boolean
+  }[] = []
   await page.route('**/api/apps/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === `/api/apps/${appId}`) {
@@ -53,7 +58,10 @@ async function mockAppTokens(page: Page, image: string, tokens: DeployToken[] = 
     if (route.request().method() === 'POST') {
       const input = route.request().postDataJSON() as (typeof inputs)[number]
       inputs.push(input)
-      const token = appToken(input.name, { imageSource: input.imageSource })
+      const token = appToken(input.name, {
+        imageSource: input.imageSource,
+        canConfigure: input.canConfigure,
+      })
       tokens = [token, ...tokens]
       return route.fulfill({ status: 201, json: { token, secret } })
     }
@@ -87,6 +95,8 @@ test('应用自动部署明确授权，一次性展示凭据并支持撤销与�
   const instructions = await ai.getByRole('textbox', { name: 'AI 部署说明' }).inputValue()
   expect(instructions).toContain(`应用 ID：${appId}`)
   expect(instructions).toContain('app status')
+  expect(instructions).toContain('canConfigure')
+  expect(instructions).toContain('--config-file')
   expect(instructions).toContain('app deploy --image')
   expect(instructions).toContain('同一仓库')
   expect(instructions).not.toContain('暂不正式发布')
@@ -110,6 +120,8 @@ test('应用自动部署明确授权，一次性展示凭据并支持撤销与�
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('radio', { name: '仓库镜像' })).toBeChecked()
   await expect(dialog).toContainText('同一仓库')
+  await expect(dialog.getByRole('checkbox', { name: '允许修改应用配置' })).not.toBeChecked()
+  await expect(dialog).toContainText('读取自身运行环境')
   await expect(dialog.getByRole('checkbox', { name: '允许更新正式应用' })).not.toBeChecked()
   await expect(dialog.getByRole('checkbox', { name: '允许正式发布', exact: true })).toHaveCount(0)
   await dialog.getByLabel('用途名称').fill('GitHub Actions')
@@ -164,15 +176,23 @@ for (const scenario of [
     if (scenario.source !== 'registry') await expect(dialog).toContainText('--file')
     await assertFits(page)
     await dialog.getByLabel('用途名称').fill('CI')
+    const canConfigure = dialog.getByRole('checkbox', { name: '允许修改应用配置' })
+    await expect(canConfigure).not.toBeChecked()
+    await canConfigure.check()
     await dialog.getByRole('checkbox', { name: '允许更新正式应用' }).check()
     await activateControl(dialog.getByRole('button', { name: /^创\s*建$/ }), hasTouch)
     await expect(dialog.getByLabel('部署 Token', { exact: true })).toHaveValue(secret)
-    expect(inputs).toEqual([{ name: 'CI', expiresInDays: 30, imageSource: scenario.source }])
+    expect(inputs).toEqual([
+      { name: 'CI', expiresInDays: 30, imageSource: scenario.source, canConfigure: true },
+    ])
     const tag = page.getByText(scenario.tag, { exact: true })
     await expect(tag).toBeVisible()
     await page.reload()
     await expect(tag).toBeVisible()
+    await expect(page.getByText('可修改应用配置', { exact: true })).toBeVisible()
     await expect(page.getByText('与当前镜像来源不匹配')).toHaveCount(0)
+    await activateControl(page.getByRole('button', { name: '创建部署 Token' }), hasTouch)
+    await expect(dialog.getByRole('checkbox', { name: '允许修改应用配置' })).not.toBeChecked()
     await assertFits(page)
   })
 }
@@ -185,6 +205,7 @@ test('仅旧版 Token 按 canUploadImage 与当前来源判断是否匹配', asy
     appToken('双来源', { imageSource: 'both', canUploadImage: true }),
   ])
   const rows = page.getByRole('region', { name: '应用自动部署' }).getByRole('listitem')
+  await expect(rows.filter({ hasText: '仅更新镜像' })).toHaveCount(4)
   await expect(rows.filter({ hasText: '旧上传' })).toContainText('镜像包')
   await expect(rows.filter({ hasText: '旧仓库' })).toContainText('更新镜像')
   await expect(rows.filter({ hasText: '新上传' })).toContainText('仅本地镜像包')

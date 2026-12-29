@@ -103,7 +103,7 @@ export default function DockerAppForm({
   const app = target?.app
   const isArchive = app?.image.startsWith('upload://')
   const reuse = isArchive && app?.imageId
-  const [fromFile, setFromFile] = useState(!empty && (!!isArchive || app?.status === 'empty'))
+  const [fromFile, setFromFile] = useState(!empty && (!!isArchive || app?.image === ''))
   const [file, setFile] = useState<File>()
   const [progress, setProgress] = useState<UploadProgress>()
   const [session, setSession] = useState<UploadSession>()
@@ -252,7 +252,7 @@ export default function DockerAppForm({
           ? app
             ? '配置空应用'
             : '创建空应用'
-          : app && app.status !== 'empty'
+          : app?.image
             ? '更新 Docker 应用'
             : '部署 Docker 应用'
       }
@@ -263,7 +263,7 @@ export default function DockerAppForm({
             : '创建并配置自动部署'
           : fromFile && session && !saving
             ? '继续上传'
-            : app && app.status !== 'empty'
+            : app?.image
               ? '提交更新'
               : '开始部署'
       }

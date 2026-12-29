@@ -33,7 +33,7 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
 应用：${slug}
 应用 ID：${target.appId}
 
-使用允许${fromFile ? '上传本地镜像包' : '部署仓库镜像'}的应用 Token 文件，不输出凭据。沿用后台配置，目标不符、权限不足或代次冲突时停止。`
+使用允许${fromFile ? '上传本地镜像包' : '部署仓库镜像'}的应用 Token 文件，不输出凭据。默认沿用后台配置。仅在我明确要求且 canConfigure 为 true 时用 --config-file 引用私有补丁，不展示文件内容。目标不符、权限不足或代次冲突时停止。`
       : `使用 stacknest-deploy Skill 上传我指定的文件，生成预览并返回链接，暂不正式发布。
 
 后台：${window.location.origin}

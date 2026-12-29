@@ -216,12 +216,17 @@ test('首次导入失败可重新上传，空应用可在运行器离线时删�
     error: '镜像包格式无效',
   }
   const limits = { maxApps: 3, totalMemoryMiB: 2048, maxMemoryMiB: 1024 }
+  let restored = false
   let offline = false
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/auth/session') return route.fulfill({ json: admin })
     if (path !== '/api/apps') return route.fulfill({ status: 404 })
-    const app = offline ? { ...sample, status: 'empty', image: '', error: '' } : sample
+    const app = offline
+      ? { ...sample, status: 'empty', image: '', error: '' }
+      : restored
+        ? { ...sample, image: '' }
+        : sample
     return route.fulfill({ json: { apps: [{ app }], limits, available: !offline } })
   })
   await page.goto('/apps')
@@ -229,6 +234,18 @@ test('首次导入失败可重新上传，空应用可在运行器离线时删�
   await activateControl(page.getByRole('button', { name: '更多操作：Sample' }), hasTouch)
   await expect(page.getByRole('menuitem', { name: '删除应用' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: /启动|重启/ })).toHaveCount(0)
+  // 配置补丁首次部署失败后恢复空镜像，保留失败详情和部署记录。
+  restored = true
+  await page.reload()
+  await expect(page.getByText('sample · 尚未部署镜像', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '失败详情' })).toBeVisible()
+  await activateControl(page.getByRole('button', { name: '更多操作：Sample' }), hasTouch)
+  await expect(page.getByRole('menuitem', { name: '部署记录' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /启动|重启/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await activateControl(page.getByRole('button', { name: '部署镜像', exact: true }), hasTouch)
+  await expect(page.getByRole('dialog', { name: '部署 Docker 应用' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '开始部署' })).toBeVisible()
   offline = true
   await page.reload()
   const remove = page.getByRole('button', { name: '删除应用' })

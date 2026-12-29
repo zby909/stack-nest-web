@@ -6,6 +6,7 @@ export type DeployToken = {
   canPublish: boolean
   imageSource?: ImageSource
   canUploadImage?: boolean
+  canConfigure?: boolean
   createdAt: string
   expiresAt: string
   lastUsedAt: string | null
@@ -16,5 +17,6 @@ export type TokenInput = {
   name: string
   expiresInDays: number
   canPublish: boolean
+  canConfigure?: boolean
   imageSource?: ImageSource
 }

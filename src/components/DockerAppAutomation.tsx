@@ -4,7 +4,7 @@ import ProjectAIDeploy from './ProjectAIDeploy'
 
 // DockerAppAutomation 将应用级授权与最短使用说明放在可直接打开的详情页。
 export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
-  const local = app.status === 'empty' || app.image.startsWith('upload://')
+  const local = !app.image || app.image.startsWith('upload://')
   return (
     <section
       className="min-w-0 rounded-xl border border-line bg-panel p-4 sm:p-5"
@@ -40,6 +40,12 @@ export default function DockerAppAutomation({ app }: { app: AppView['app'] }) {
           </p>
         </div>
       </div>
+      <p className="mb-3 text-xs leading-relaxed text-muted">
+        用 <code>app status</code> 核对权限。仅在 <code>canConfigure</code> 为 true
+        时，可在检查或部署命令中加
+        <code> --config-file</code> 指向私有 JSON
+        补丁。未指定的配置保持不变，文件请放在仓库和构建目录外。
+      </p>
       <p className="mb-5 text-xs leading-relaxed text-muted">
         GitHub Actions 中用 <code>STACKNEST_URL</code> 指定管理端地址，将 Token 保存为 Secret{' '}
         <code className="break-all">STACKNEST_DEPLOY_TOKEN</code>。CLI
