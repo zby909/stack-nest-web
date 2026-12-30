@@ -18,6 +18,9 @@ export type UploadMock = {
   dropResponseOnce: boolean
   dropCompletionOnce: boolean
   publishCount: number
+  completionEntries: string[]
+  entryCandidates?: string[]
+  noEntryCandidates?: boolean
   transportLimit?: number
   legacyChunks?: boolean
   invalidOffset?: 'patch' | 'recovery'
@@ -93,7 +96,24 @@ export async function mockUploads(route: UploadRoute, state: UploadMock, project
   if (path.endsWith('/complete') && method === 'POST') {
     if (record.offset !== record.size) return reply({ error: '文件未传完' }, 409)
     let project = projects.find((item) => item.slug === record.input.slug)
+    let completionEntry = ''
+    if (state.entryCandidates?.length) {
+      const body = request.postDataJSON() as { entry?: unknown } | null
+      completionEntry = typeof body?.entry === 'string' ? body.entry : ''
+      state.completionEntries.push(completionEntry)
+    }
     if (!record.completed) {
+      if (state.noEntryCandidates)
+        return reply({ error: '压缩包中没有可用的 HTML 首页，请添加 .html 或 .htm 文件' }, 400)
+      if (state.entryCandidates?.length && !state.entryCandidates.includes(completionEntry))
+        return reply(
+          {
+            code: 'entry_required',
+            error: '未找到默认的 index.html，请选择一个 HTML 文件作为首页',
+            entries: state.entryCandidates,
+          },
+          422,
+        )
       if (record.input.kind === 'create') {
         project = {
           ...structuredClone(original),

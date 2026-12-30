@@ -32,6 +32,7 @@ test('交给 AI 部署使用当前地址和已有项目，不携带凭据', asyn
   expect(content).toContain(`项目 ID：${original.id}`)
   expect(content).toContain('暂不正式发布')
   expect(content).toContain('先用 Token 核对项目')
+  expect(content).toContain('不要改用浏览器上传')
   expect(content).not.toContain('snd_')
   expect(content).not.toContain('zby909.top')
   await assertFits(page)

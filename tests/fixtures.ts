@@ -95,6 +95,7 @@ export const test = base.extend<{ api: MockAPI }>({
           dropResponseOnce: false,
           dropCompletionOnce: false,
           publishCount: 0,
+          completionEntries: [],
         },
         filesError: false,
       }

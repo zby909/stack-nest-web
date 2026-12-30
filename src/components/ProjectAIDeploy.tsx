@@ -40,7 +40,7 @@ export default function ProjectAIDeploy(target: DeploymentTarget) {
 项目：${slug}
 项目 ID：${target.projectId}
 
-复用已有配置，只询问缺失项。先用 Token 核对项目，不符或遇到版本冲突时停止；不要输出 Token。其余按 Skill 流程执行。`
+复用已有配置，只询问缺失项。先用 Token 核对项目，使用 CLI 上传。遇到错误请报告失败步骤，不要改用浏览器上传。目标不符或遇到版本冲突时停止，不要输出 Token。`
 
   // close 关闭弹窗时取消尚未完成的下载请求。
   const close = () => {

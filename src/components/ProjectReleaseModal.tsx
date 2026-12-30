@@ -48,6 +48,10 @@ export default function ProjectReleaseModal({
   // submit 先检查最新上传策略；回退只切换现有文件，不要求预留上传空间。
   const submit = async () => {
     if (busy || (revert && !current) || (!revert && !file && !upload.readyToComplete)) return
+    if (!revert && upload.needsEntry && !upload.entry) {
+      setError('请选择一个 HTML 文件作为首页')
+      return
+    }
     if (new TextEncoder().encode(notes).length > 4096) {
       setError('更新说明不能超过 4096 字节')
       return
@@ -63,17 +67,19 @@ export default function ProjectReleaseModal({
           const storage = await getStorage()
           if (!storage.uploadAllowed) throw new Error(storage.reason)
         }
-        const uploaded = upload.readyToComplete
-          ? await upload.complete()
-          : await upload.start(file!, {
-              kind: 'update',
-              preview: true,
-              notes,
-              slug: project.slug,
-              projectId: recovery ? recovery.record.target.projectId : project.id,
-              expectedId: recovery?.record.target.expectedId ?? current?.id ?? '',
-              ...(replaceDraftId ? { replaceDraftId } : {}),
-            })
+        const uploaded = upload.needsEntry
+          ? await upload.complete(upload.entry)
+          : upload.readyToComplete
+            ? await upload.complete()
+            : await upload.start(file!, {
+                kind: 'update',
+                preview: true,
+                notes,
+                slug: project.slug,
+                projectId: recovery ? recovery.record.target.projectId : project.id,
+                expectedId: recovery?.record.target.expectedId ?? current?.id ?? '',
+                ...(replaceDraftId ? { replaceDraftId } : {}),
+              })
         if (!uploaded) return
         result = uploaded
       }
@@ -97,13 +103,15 @@ export default function ProjectReleaseModal({
       okText={
         revert
           ? '确认回退'
-          : upload.readyToComplete
-            ? '确认上传结果'
-            : upload.hasSession
-              ? '继续上传'
-              : replaceDraftId
-                ? '更新待发布版'
-                : '上传待发布版'
+          : upload.needsEntry
+            ? '确认首页并继续'
+            : upload.readyToComplete
+              ? '确认上传结果'
+              : upload.hasSession
+                ? '继续上传'
+                : replaceDraftId
+                  ? '更新待发布版'
+                  : '上传待发布版'
       }
       cancelText="取消"
       onOk={() => void submit()}
@@ -115,7 +123,11 @@ export default function ProjectReleaseModal({
           upload.busy ||
           upload.discarding ||
           (!upload.readyToComplete && !!project.draft && (revert || !replaceDraftId)) ||
-          (revert ? !previous : !file && !upload.readyToComplete),
+          (revert
+            ? !previous
+            : upload.needsEntry
+              ? !upload.entry
+              : !file && !upload.readyToComplete),
         className: 'h-11 sm:h-8',
       }}
       cancelButtonProps={{

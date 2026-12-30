@@ -93,6 +93,7 @@ export default function UploadRecoveryBanner({
       {records.map((record) => {
         const status = statuses[record.id]
         const finished = status && status.offset === status.size
+        const waitingEntry = finished && (record.entryCandidates?.length ?? 0) > 0
         return (
           <article
             key={record.id}
@@ -100,7 +101,11 @@ export default function UploadRecoveryBanner({
           >
             <div className="min-w-0">
               <h2 className="text-sm font-semibold">
-                {finished ? '上传已传完，结果待确认' : '有未完成的上传'}
+                {waitingEntry
+                  ? '上传已传完，等待选择首页'
+                  : finished
+                    ? '上传已传完，结果待确认'
+                    : '有未完成的上传'}
               </h2>
               <p className="mt-1 text-sm break-all">
                 {record.target.kind === 'create'
@@ -124,7 +129,7 @@ export default function UploadRecoveryBanner({
                 disabled={!!busy}
                 onClick={() => void resume(record)}
               >
-                {finished ? '确认上传结果' : '继续上次上传'}
+                {waitingEntry ? '选择首页并继续' : finished ? '确认上传结果' : '继续上次上传'}
               </Button>
               <Button
                 className="h-11 sm:h-8"

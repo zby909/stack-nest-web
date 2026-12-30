@@ -3,6 +3,7 @@ import { http } from '../lib/http'
 import type { Project } from '../types/project'
 import { forgetRecovery, rememberRecovery, type UploadRecovery } from '../lib/uploadRecovery'
 import { getErrorMessage } from '../lib/format'
+import { validEntryCandidates } from '../lib/siteUpload'
 
 export type UploadTarget = {
   replaceDraftId?: string
@@ -27,6 +28,30 @@ export type UploadStatus = {
   minChunkSize?: number
   completed: boolean
   expiresAt: string
+}
+
+// EntryRequiredError 表示归档已完整接收，但发布前必须由用户确认首页。
+export class EntryRequiredError extends Error {
+  readonly entries: string[]
+
+  constructor(message: string, entries: string[]) {
+    super(message)
+    this.name = 'EntryRequiredError'
+    this.entries = entries
+  }
+}
+
+// readEntryRequiredError 只接受受契约约束的候选响应，避免把任意 422 当成首页选择。
+function readEntryRequiredError(error: unknown) {
+  if (!axios.isAxiosError(error) || error.response?.status !== 422) return undefined
+  const data = error.response.data as { code?: unknown; error?: unknown; entries?: unknown }
+  if (
+    data?.code !== 'entry_required' ||
+    typeof data.error !== 'string' ||
+    !validEntryCandidates(data.entries)
+  )
+    return undefined
+  return new EntryRequiredError(data.error, data.entries)
 }
 const fingerprints = new WeakMap<File, Promise<string>>()
 
@@ -141,6 +166,7 @@ export async function uploadProject(
   onSession: (session: UploadSession) => void,
   previous?: UploadSession,
   recovery?: UploadRecovery,
+  onRecovery?: (record: UploadRecovery) => void,
 ) {
   notify({ phase: 'hashing', percent: 0 })
   const sha256 = await digest(file)
@@ -182,14 +208,18 @@ export async function uploadProject(
     offset: recovery?.offset ?? 0,
     expiresAt: recovery?.expiresAt ?? new Date(Date.now() + 86400_000).toISOString(),
     savedAt: Date.now(),
+    ...(recovery?.entry ? { entry: recovery.entry } : {}),
+    ...(recovery?.entryCandidates ? { entryCandidates: recovery.entryCandidates } : {}),
   }
   // checkpoint 只保存服务端确认的偏移，不保存浏览器发出但尚未确认的进度。
   const checkpoint = (next: UploadStatus) => {
     saved = { ...saved, offset: next.offset, expiresAt: next.expiresAt }
     rememberRecovery(saved)
+    onRecovery?.(saved)
   }
   rememberRecovery(saved)
   onSession(session)
+  onRecovery?.(saved)
   await sendChunks(
     '/api/uploads',
     session,
@@ -354,12 +384,14 @@ export async function confirmUpload(
   session: UploadSession,
   signal: AbortSignal,
   notify: (state: UploadProgress) => void,
+  entry?: string,
 ) {
   const path = `/api/uploads/${encodeURIComponent(session.id)}`
+  const body = entry === undefined ? null : { entry }
   notify({ phase: 'publishing', percent: 100 })
   for (let attempt = 0; ; attempt++) {
     try {
-      const { data } = await http.post<Project>(`${path}/complete`, null, {
+      const { data } = await http.post<Project>(`${path}/complete`, body, {
         signal,
         timeout: 6 * 60_000,
       })
@@ -367,6 +399,8 @@ export async function confirmUpload(
       notify({ phase: 'done', percent: 100 })
       return data
     } catch (error) {
+      const required = readEntryRequiredError(error)
+      if (required) throw required
       // 发布可能已提交，始终重试同一会话，禁止重新创建或覆盖新版本。
       if (!retryable(error) || attempt >= 2) throw error
       await waitRetry(1500 * (attempt + 1), signal)

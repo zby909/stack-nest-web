@@ -1,4 +1,4 @@
-import { supportedSiteFile } from './siteUpload'
+import { supportedSiteFile, validEntryCandidates } from './siteUpload'
 import type { UploadSession, UploadTarget } from '../api/uploads'
 
 export type UploadRecovery = UploadSession & {
@@ -9,6 +9,8 @@ export type UploadRecovery = UploadSession & {
   offset: number
   expiresAt: string
   savedAt: number
+  entry?: string
+  entryCandidates?: string[]
 }
 
 export const recoveryEvent = 'stacknest:upload-recovery'
@@ -47,6 +49,9 @@ function validRecovery(value: unknown, userId: string): value is UploadRecovery 
     Number.isFinite(Date.parse(record.expiresAt)) &&
     typeof record.savedAt === 'number' &&
     Number.isFinite(record.savedAt) &&
+    (record.entryCandidates === undefined || validEntryCandidates(record.entryCandidates)) &&
+    (record.entry === undefined ||
+      (typeof record.entry === 'string' && !!record.entryCandidates?.includes(record.entry))) &&
     !!target &&
     (target.kind === 'create' || target.kind === 'update') &&
     ['name', 'description', 'slug', 'projectId', 'notes', 'expectedId', 'replaceDraftId'].every(

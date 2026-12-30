@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  EntryRequiredError,
   confirmUpload,
   discardUpload,
   uploadProject,
@@ -19,8 +20,11 @@ export function useResumableUpload(userId: string) {
   const [hasSession, setHasSession] = useState(false)
   const [recovery, setRecovery] = useState<UploadRecovery | null>(null)
   const [readyToComplete, setReadyToComplete] = useState(false)
+  const [entryCandidates, setEntryCandidates] = useState<string[]>([])
+  const [entry, setEntry] = useState('')
   const controller = useRef<AbortController | null>(null)
   const session = useRef<UploadSession | undefined>(undefined)
+  const recoveryRecord = useRef<UploadRecovery | null>(null)
   const mounted = useRef(true)
   const busy = ['hashing', 'uploading', 'retrying', 'publishing'].includes(state.phase)
 
@@ -48,9 +52,19 @@ export function useResumableUpload(userId: string) {
       if (controller.current || record.userId !== userId) return
       const current = { ...record, offset: status.offset, expiresAt: status.expiresAt }
       session.current = current
+      recoveryRecord.current = current
       setHasSession(true)
       setRecovery(current)
       setReadyToComplete(status.offset === status.size)
+      const candidates = record.entryCandidates ?? []
+      setEntryCandidates(candidates)
+      setEntry(
+        record.entry && candidates.includes(record.entry)
+          ? record.entry
+          : candidates.length === 1
+            ? candidates[0]
+            : '',
+      )
       const percent = Math.floor((status.offset * 100) / status.size)
       setState({ phase: 'paused', percent, confirmedPercent: percent })
       setError('')
@@ -81,9 +95,35 @@ export function useResumableUpload(userId: string) {
       setHasSession(false)
       setRecovery(null)
       setReadyToComplete(false)
+      setEntryCandidates([])
+      setEntry('')
+      recoveryRecord.current = null
       return project
     } catch (failure) {
       if (mounted.current) {
+        if (failure instanceof EntryRequiredError) {
+          const candidates = failure.entries
+          const selected = candidates.length === 1 ? candidates[0] : ''
+          setEntryCandidates(candidates)
+          setEntry(selected)
+          const current = session.current
+          const base = recoveryRecord.current ?? recovery
+          if (current && base) {
+            const next: UploadRecovery = {
+              ...base,
+              entry: selected || undefined,
+              entryCandidates: candidates,
+            }
+            recoveryRecord.current = next
+            session.current = next
+            setRecovery(next)
+            rememberRecovery(next)
+          }
+          setReadyToComplete(true)
+          setState({ phase: 'paused', percent: 100, confirmedPercent: 100 })
+          setError('')
+          return null
+        }
         setState((current) => ({
           ...current,
           percent: current.confirmedPercent ?? current.percent,
@@ -113,14 +153,38 @@ export function useResumableUpload(userId: string) {
         },
         session.current,
         recovery ?? undefined,
+        (next) => {
+          recoveryRecord.current = next
+        },
       ),
     )
 
-  // complete 直接确认已传完的任务，不重新传输或创建另一版本。
-  const complete = () => {
-    if (!session.current || !readyToComplete) return Promise.resolve(null)
+  // chooseEntry 保存用户确认的首页，刷新或关闭弹窗后仍可继续同一会话。
+  const chooseEntry = (next: string) => {
+    setEntry(next)
+    setError('')
     const current = session.current
-    return run((signal) => confirmUpload(current, signal, notify))
+    const base = recoveryRecord.current ?? recovery
+    if (!current || !base) return
+    const saved: UploadRecovery = {
+      ...base,
+      entry: next || undefined,
+      ...(entryCandidates.length ? { entryCandidates } : {}),
+    }
+    recoveryRecord.current = saved
+    session.current = saved
+    setRecovery(saved)
+    rememberRecovery(saved)
+  }
+
+  // complete 只提交原上传会话，不会重新读取或传输压缩包。
+  const complete = (selectedEntry = entry) => {
+    if (!session.current || !readyToComplete || (entryCandidates.length > 0 && !selectedEntry))
+      return Promise.resolve(null)
+    const current = session.current
+    return run((signal) =>
+      confirmUpload(current, signal, notify, entryCandidates.length ? selectedEntry : undefined),
+    )
   }
 
   // pause 只中断传输，已完成的分片继续保留。
@@ -133,9 +197,12 @@ export function useResumableUpload(userId: string) {
       setState({ phase: 'idle', percent: 0 })
       setError('')
       session.current = undefined
+      recoveryRecord.current = null
       setHasSession(false)
       setRecovery(null)
       setReadyToComplete(false)
+      setEntryCandidates([])
+      setEntry('')
     }
   }
   // discard 先确认服务端删除成功再忘记会话，网络错误时仍可重试清理。
@@ -160,6 +227,10 @@ export function useResumableUpload(userId: string) {
     recovery,
     readyToComplete,
     restore,
+    needsEntry: entryCandidates.length > 0,
+    entry,
+    entryCandidates,
+    chooseEntry,
     complete,
     start,
     pause,

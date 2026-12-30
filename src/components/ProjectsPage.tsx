@@ -185,6 +185,10 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
       setCreateError('请选择 ZIP、RAR 或 HTML 文件')
       return
     }
+    if (!empty && upload.needsEntry && !upload.entry) {
+      setCreateError('请选择一个 HTML 文件作为首页')
+      return
+    }
     if (selectedFile && selectedFile.size > maxUploadBytes) {
       setCreateError(`上传文件不能超过 ${formatBytes(maxUploadBytes)}`)
       return
@@ -205,9 +209,11 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
         setStorageStatus(latestStorage)
         if (!latestStorage.uploadAllowed) throw new Error(latestStorage.reason)
       }
-      const result = upload.readyToComplete
-        ? await upload.complete()
-        : await upload.start(selectedFile!, { kind: 'create', preview: true, ...values })
+      const result = upload.needsEntry
+        ? await upload.complete(upload.entry)
+        : upload.readyToComplete
+          ? await upload.complete()
+          : await upload.start(selectedFile!, { kind: 'create', preview: true, ...values })
       if (!result) return
       closeCreateModal()
       if (window.location.pathname === pathname) navigate(`/projects/${result.slug}/versions`)
@@ -635,7 +641,6 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
               RAR，RAR 仅支持未加密单卷文件。
             </div>
           )}
-          {!empty && <UploadProgress upload={upload} />}
           {!empty && !canUpload && !submitting && (
             <Alert
               className="mt-4"
@@ -659,20 +664,26 @@ export default function ProjectsPage({ user }: { user: AuthUser }) {
               loading={submitting}
               disabled={
                 submitting ||
-                (!empty && !upload.readyToComplete && (!canUpload || !selectedFile)) ||
+                (!empty &&
+                  (upload.needsEntry
+                    ? !upload.entry
+                    : !upload.readyToComplete && (!canUpload || !selectedFile))) ||
                 upload.discarding
               }
             >
               {empty
                 ? '创建项目'
-                : upload.readyToComplete
-                  ? '确认上传结果'
-                  : upload.hasSession
-                    ? '继续上传'
-                    : '创建待发布版'}
+                : upload.needsEntry
+                  ? '确认首页并继续'
+                  : upload.readyToComplete
+                    ? '确认上传结果'
+                    : upload.hasSession
+                      ? '继续上传'
+                      : '创建待发布版'}
             </Button>
           </div>
         </Form>
+        {!empty && <UploadProgress upload={upload} />}
       </Modal>
       <Modal
         open={deleteTarget !== null}

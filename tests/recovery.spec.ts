@@ -217,6 +217,33 @@ test('文件已传完时直接确认结果，无需重新选择文件', async ({
   expect(api.uploads.publishCount).toBe(1)
 })
 
+// 首页候选等待期间关闭弹窗，刷新后仍能从同一上传会话恢复并确认。
+test('首页候选选择可关闭后恢复，不重新上传压缩包', async ({ page, api }) => {
+  api.uploads.entryCandidates = ['pages/home.html']
+  await page.goto('/projects')
+  await page.getByRole('button', { name: '＋ 部署静态项目' }).click()
+  let dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: '项目名称', exact: true }).fill('恢复首页选择')
+  await dialog.getByRole('textbox', { name: 'Slug（可选）', exact: true }).fill('recover-entry')
+  await dialog.locator('input[type=file]').setInputFiles(file)
+  await dialog.getByRole('button', { name: '创建待发布版', exact: true }).click()
+  await expect(dialog.getByText('请选择压缩包首页')).toBeVisible()
+  const id = [...api.uploads.records.keys()][0]
+  const patches = api.requests.filter((request) => request.method === 'PATCH').length
+  await dialog.getByRole('button', { name: /^取\s*消$/ }).click()
+  const card = page.getByRole('region', { name: '未完成上传' })
+  await expect(card.getByText('上传已传完，等待选择首页')).toBeVisible()
+  await card.getByRole('button', { name: '选择首页并继续' }).click()
+  dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('文件已传完，等待选择首页')).toBeVisible()
+  await dialog.getByRole('button', { name: '确认首页并继续', exact: true }).click()
+  await expect(page).toHaveURL(/recover-entry\/versions$/)
+  expect([...api.uploads.records.keys()]).toEqual([id])
+  expect(api.requests.filter((request) => request.method === 'PATCH')).toHaveLength(patches)
+  expect(api.uploads.completionEntries).toEqual(['', 'pages/home.html'])
+  expect(api.uploads.publishCount).toBe(1)
+})
+
 // 验证服务端过期记录清除提示，其他账号不会看到或请求原账号任务。
 test('恢复记录按账号隔离，服务端失效后清除线索', async ({ page, api, context }) => {
   api.uploads.failOffset = 4 * 1024 ** 2
